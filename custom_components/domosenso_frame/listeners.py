@@ -24,8 +24,9 @@ def validate(value):
         mirror=pose.get('mirror_x',False)
         if not isinstance(mirror,bool):raise ValueError('Invalid radar pose')
         result['pose']={'x_m':_num(pose['x_m'],-100,100),'y_m':_num(pose['y_m'],-100,100),'rotation_deg':_num(pose['rotation_deg'],-360,360),'mirror_x':mirror}
-    zone={**DEFAULT_ZONE,**(value.get('zone') or {})}
-    if set(zone)!=set(DEFAULT_ZONE):raise ValueError('Invalid listeners zone')
+    zone=value.get('zone',{})
+    if not isinstance(zone,dict) or set(zone)-set(DEFAULT_ZONE):raise ValueError('Invalid listeners zone')
+    zone={**DEFAULT_ZONE,**zone}
     result['zone']={k:_num(zone[k],0.1,20) for k in DEFAULT_ZONE}
     if 'radar_zone' in value:
         rz=value['radar_zone']

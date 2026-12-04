@@ -67,3 +67,16 @@ def test_validate_defaults_and_errors():
                 {**CONFIG, 'radar_zone': {'x_min_mm': 5, 'x_max_mm': 1, 'y_min_mm': 0, 'y_max_mm': 1}}, 'x'):
         with pytest.raises(ValueError):
             validate(bad)
+
+def test_validate_non_dict_zone_raises_value_error():
+    for bad in ([1], 3, 'x', [], 0):
+        with pytest.raises(ValueError):
+            validate({**CONFIG, 'zone': bad})
+    for key in ('pose', 'radar_zone'):
+        with pytest.raises(ValueError):
+            validate({**CONFIG, key: [1]})
+    with pytest.raises(ValueError):
+        validate({'targets': [[1]]})
+
+def test_partial_zone_takes_default_depth():
+    assert validate({**CONFIG, 'zone': {'width_m': 3}})['zone'] == {'width_m': 3.0, 'depth_m': 1.2}
