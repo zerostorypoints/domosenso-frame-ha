@@ -7,8 +7,9 @@
   values to the node and turns the bar's play, next, previous and volume input into
   `media_player` calls.
 - Add `sensor.<bar id>_listeners`, the number of people near the listening position, computed
-  from up to three LD2450 radar targets. With a HiFiSync room and a `pose` it also reports
-  `in_spot` and the people's room coordinates.
+  from up to three LD2450 radar targets. With a `pose` and a HiFiSync room that has a
+  `listening` placement, the count is limited to the zone around that position and the sensor also
+  reports `in_spot` and the people's room coordinates.
 - Limit bar volume with a ceiling and a per-gesture change limit; switch the bar screen on, dim or
   off from the player state and the listeners count.
 - Known limits: the listeners entity is written to the state machine only and is not in the

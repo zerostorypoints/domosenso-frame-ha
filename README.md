@@ -234,7 +234,7 @@ A music bar is a separate ESPHome display (class `bar-1920x480`) that shows the 
 the HiFiSync system and room, readings and the people on the sofa. This integration builds the
 bar's content from Home Assistant state and sends it to the node; the bar sends taps and volume
 gestures back as events. The bar's ESPHome firmware ships separately in the domosenso
-`music-bar` component.
+`music-bar` component; install it there.
 
 Configure bars in YAML under the integration key, next to `endpoints`:
 
@@ -301,7 +301,7 @@ Keys under `listeners`:
 | `targets` | required | 1 to 3 pairs of `sensor.*` entities holding an LD2450 target's `x` and `y` in millimetres. A target at 0, 0 or an unreadable value is ignored. |
 | `pose` | none | Where the radar sits in the HiFiSync room: `x_m`, `y_m` (-100 to 100), `rotation_deg` (-360 to 360), optional `mirror_x` (default false). Needs a HiFiSync room with a `listening` placement; together they limit the count to `zone` and give `in_spot`. |
 | `zone.width_m`, `zone.depth_m` | 2.4, 1.2 | Size (0.1-20 m) of the area around the listening position that counts as on the sofa. |
-| `radar_zone` | none | Fallback without `pose` or a room with a `listening` placement: `x_min_mm`, `x_max_mm`, `y_min_mm`, `y_max_mm` (-20000 to 20000, each min below its max) of the area to count. Without `pose` plus room, or `radar_zone`, every valid target counts. |
+| `radar_zone` | none | Fallback without `pose` or a room with a `listening` placement: `x_min_mm`, `x_max_mm`, `y_min_mm`, `y_max_mm` (-20000 to 20000, each min below its max) of the area to count. With neither `pose` plus room nor `radar_zone`, every valid target counts. |
 | `spot_radius_m` | 0.5 | Radius (0.05-5 m) around the listening position for `in_spot`. |
 
 ### Listeners entity
@@ -326,7 +326,7 @@ Home Assistant calls these ESPHome actions on the node, as `esphome.<node>_bar_s
 
 | Action | Variable | Content |
 | --- | --- | --- |
-| `bar_set_model` | `model` (JSON string) | Static content: language, texts, system components and room placements. Sent on `hello` and when it changes. The bar refuses a model above 32768 bytes and keeps the previous one. |
+| `bar_set_model` | `model` (JSON string) | Static content: language, texts, system components and room placements. Sent on `hello` and when it changes. |
 | `bar_set_values` | `values` (JSON string) | Live content: player, readings, listeners and the last played track. |
 | `bar_set_settings` | `settings` (JSON string) | Volume, screen and dwell settings from the YAML above. Sent on `hello`. |
 | `bar_set_screen` | `mode` | `on`, `dim` or `off`. |
@@ -345,7 +345,7 @@ is not a configured `id` are ignored.
 
 ### Limits
 
-- The model is at most 32768 bytes. A larger one is cut in this order: component labels, components
+- The protocol caps the model at 32768 bytes; the bar refuses a larger one and keeps the previous one. HA cuts a larger model in this order: component labels, components
   from the end, the room, the system. HA logs one warning naming what was dropped.
 - HA sends `bar_set_values` at most twice per second; a change inside that window is sent once, with
   the latest state, when it ends. Unchanged values are not resent.
