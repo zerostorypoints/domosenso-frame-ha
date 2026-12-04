@@ -7,7 +7,7 @@ arrange screens in Frame Studio and approve Android tablets using a six-digit co
 Works with DomoSenso installations and vanilla Home Assistant. The Android/AI app
 is maintained separately; this repository contains no app binaries or AI models.
 
-**Version 0.6.0 is a pending alpha/pilot release. Requires Home Assistant 2026.9.2 or newer.**
+**Version 0.7.0 is a pending alpha/pilot release. Requires Home Assistant 2026.9.2 or newer.**
 
 This development branch adds component-backed assistant answers and an explicit source-selection
 panel. The published HACS release remains unchanged until this branch is reviewed and released.
@@ -299,21 +299,21 @@ Keys under `listeners`:
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `targets` | required | 1 to 3 pairs of `sensor.*` entities holding an LD2450 target's `x` and `y` in millimetres. A target at 0, 0 or an unreadable value is ignored. |
-| `pose` | none | Where the radar sits in the HiFiSync room: `x_m`, `y_m` (-100 to 100), `rotation_deg` (-360 to 360), optional `mirror_x` (default false). Needed for `in_spot`. |
+| `pose` | none | Where the radar sits in the HiFiSync room: `x_m`, `y_m` (-100 to 100), `rotation_deg` (-360 to 360), optional `mirror_x` (default false). Needs a HiFiSync room with a `listening` placement; together they limit the count to `zone` and give `in_spot`. |
 | `zone.width_m`, `zone.depth_m` | 2.4, 1.2 | Size (0.1-20 m) of the area around the listening position that counts as on the sofa. |
-| `radar_zone` | none | Fallback without `pose` or a HiFiSync room: `x_min_mm`, `x_max_mm`, `y_min_mm`, `y_max_mm` (-20000 to 20000) of the area to count. |
+| `radar_zone` | none | Fallback without `pose` or a room with a `listening` placement: `x_min_mm`, `x_max_mm`, `y_min_mm`, `y_max_mm` (-20000 to 20000, each min below its max) of the area to count. Without `pose` plus room, or `radar_zone`, every valid target counts. |
 | `spot_radius_m` | 0.5 | Radius (0.05-5 m) around the listening position for `in_spot`. |
 
 ### Listeners entity
 
 `sensor.<bar id>_listeners` (for example `sensor.living_room_bar_listeners`) exists only for bars
-with `listeners`. Its state is the number of people in the zone, or `unavailable` when every
-target entity is unavailable or unknown. Attributes:
+with `listeners`. Its state is the number of people counted (see `pose` and `radar_zone` above), or
+`unavailable`, with no attributes, when every target entity is unavailable or unknown. Attributes:
 
-- `in_spot`: how many people are within `spot_radius_m` of the listening position, or `null` when
-  there is no `pose` or HiFiSync room.
-- `people`: a list of `x_m`, `y_m` and `distance_to_spot_m` (room metres), present only with `pose`
-  and a HiFiSync room.
+- `in_spot`: how many people are within `spot_radius_m` of the listening position, or `null`
+  unless `pose` and a HiFiSync room with a `listening` placement are available.
+- `people`: a list of `x_m`, `y_m` and `distance_to_spot_m` (room metres), present only under the same
+  condition.
 - `updated`: ISO timestamp of the last calculation.
 
 It recalculates when a target changes, at most twice per second, and once a minute. The entity has
@@ -326,7 +326,7 @@ Home Assistant calls these ESPHome actions on the node, as `esphome.<node>_bar_s
 
 | Action | Variable | Content |
 | --- | --- | --- |
-| `bar_set_model` | `model` (JSON string) | Static content: language, texts, system components and room placements. Sent on `hello` and when it changes. |
+| `bar_set_model` | `model` (JSON string) | Static content: language, texts, system components and room placements. Sent on `hello` and when it changes. The bar refuses a model above 32768 bytes and keeps the previous one. |
 | `bar_set_values` | `values` (JSON string) | Live content: player, readings, listeners and the last played track. |
 | `bar_set_settings` | `settings` (JSON string) | Volume, screen and dwell settings from the YAML above. Sent on `hello`. |
 | `bar_set_screen` | `mode` | `on`, `dim` or `off`. |
@@ -349,10 +349,9 @@ is not a configured `id` are ignored.
   from the end, the room, the system. HA logs one warning naming what was dropped.
 - HA sends `bar_set_values` at most twice per second; a change inside that window is sent once, with
   the latest state, when it ends. Unchanged values are not resent.
-- The listeners entity is written at most twice per second.
 - The bar sends `volume` at most 5 times per second, with a trailing final value.
-- Absolute volume requests are limited to `ceiling` and to `max_gesture` away from the current
-  volume. An unavailable node does not stop the integration; failed calls are logged at debug level.
+- An unavailable node does not stop the integration. Failed ESPHome actions are logged at debug
+  level; failed `media_player` calls are logged as warnings.
 
 ### Screen states
 
@@ -368,5 +367,3 @@ current ones when it turns on again.
   assigned to an area, and disappears from the state machine when the integration unloads.
 - HiFiSync rasters (drawn component and room images) are not used; the bar shows the system and
   room as lists and positions.
-- The bar's ESPHome firmware is not in this repository; install the domosenso `music-bar`
-  component for it.
