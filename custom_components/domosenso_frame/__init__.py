@@ -32,6 +32,7 @@ from . import photo_albums_api
 from .onboarding import endpoint_with_options
 from .timers import validate_mapping as validate_timers
 from .bar_config import validate_all as validate_bars
+from .bar_runtime import BarRuntime, watched as bar_watched
 from .sensor import Listeners, entity_id as listeners_entity, watched as listeners_watched
 
 DOMAIN='domosenso_frame'
@@ -70,6 +71,7 @@ async def async_setup_entry(hass,entry):
         failed=hass.data.get(DOMAIN,{})
         if radar:=failed.get('radar'):radar.close()
         if cancel:=failed.get('radar_cancel'):cancel()
+        if close:=failed.get('bars_close'):close()
         if close:=failed.get('listeners_close'):close()
         if close:=failed.get('assistant_refresh_close'):await close()
         for cancel in failed.get('subscriptions',[]):cancel()
@@ -92,6 +94,7 @@ async def async_unload_entry(hass,entry):
     for unsubscribe in list(state.get('subscriptions',())):unsubscribe()
     if radar:=state.get('radar'):radar.close()
     if cancel:=state.get('radar_cancel'):cancel()
+    if close:=state.get('bars_close'):close()
     if close:=state.get('listeners_close'):close()
     if controls:=state.get('controls'):controls.closed=True
     if close:=state.get('timers_close'):await close()
@@ -169,6 +172,7 @@ async def _async_setup_bridge(hass,settings,source,entry_id=None):
     state['radar_cancel']=hass.bus.async_listen('state_changed',radar_changed)
     for eid in endpoints:radar.refresh(eid)
     _start_listeners(hass,state,settings.get('bars',[]),later)
+    _start_bars(hass,state,settings.get('bars',[]),later)
     for command in [layout_get,layout_save,profile,begin,finish,status,data,display,dashboard,subscribe,devices,approve,revoke,remove_device,screen]:register_command(hass,command)
     await register_static_paths(hass,[StaticPathConfig('/domosenso_frame/hifisync-panel.js',str(Path(__file__).with_name('hifisync-panel.js')),False),StaticPathConfig('/domosenso_frame/timer-panel.js',str(Path(__file__).with_name('timer-panel.js')),False),StaticPathConfig('/domosenso_frame/assistant-panel.js',str(Path(__file__).with_name('assistant-panel.js')),False),StaticPathConfig('/domosenso_frame/panel.js',str(Path(__file__).with_name('panel.js')),False),StaticPathConfig('/domosenso_frame/editor.js',str(Path(__file__).with_name('editor.js')),False),StaticPathConfig('/domosenso_frame/editor-model.js',str(Path(__file__).with_name('editor-model.js')),False),StaticPathConfig('/domosenso_frame/ui/0.1.0',str(Path(__file__).parent/'ui/0.1.0'),False)])
     frontend.async_register_built_in_panel(hass,'custom',sidebar_title='DomoSenso Frame',sidebar_icon='mdi:tablet-dashboard',frontend_url_path=DOMAIN,require_admin=True,
@@ -196,6 +200,30 @@ def _start_listeners(hass,state,bars,later):
     state['listeners_close']=close
     for bar in bars:controller.refresh(bar['id'])
     controller.start_periodic()
+
+def _start_bars(hass,state,bars,later):
+    # One runtime per bar: state changes and esphome.bar_input events in, ESPHome bar actions out.
+    if not bars:return
+    def call_service(domain,service,data):
+        if hass.data.get(DOMAIN) is state:hass.async_create_task(hass.services.async_call(domain,service,data))
+    def provider(player):
+        read=hass.data.get('hifisync',{}).get('studio_snapshot_v1')
+        return read(player) if read else None
+    runtimes=[BarRuntime(b,call_service,hass.states,later,monotonic_time.monotonic,provider,dt_util.utcnow,hass.config.language) for b in bars]
+    watching=set().union(*(bar_watched(b) for b in bars))
+    @callback
+    def state_changed(event):
+        if event.data.get('entity_id') in watching:
+            for runtime in runtimes:runtime.entity_changed(event.data['entity_id'])
+    @callback
+    def bar_input(event):
+        for runtime in runtimes:runtime.on_event(event.data)
+    unsubscribes=[hass.bus.async_listen('state_changed',state_changed),hass.bus.async_listen('esphome.bar_input',bar_input)]
+    def close():
+        for unsubscribe in unsubscribes:unsubscribe()
+        for runtime in runtimes:runtime.stop()
+    state['bars_close']=close
+    for runtime in runtimes:runtime.start()
 
 def command(command_name,**fields):
     return websocket_api.websocket_command({vol.Required('type'):DOMAIN+'/'+command_name,**{vol.Required(k):v for k,v in fields.items()}})
