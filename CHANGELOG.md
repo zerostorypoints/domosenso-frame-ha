@@ -1,5 +1,20 @@
 # Changes
 
+## 0.7.0 — pending release
+
+- Add the music bar: a YAML `bars:` key under `domosenso_frame` that drives a separate ESPHome
+  bar display (1920x480) for a HiFiSync-mapped media player. HA pushes a static model and live
+  values to the node and turns the bar's play, next, previous and volume input into
+  `media_player` calls.
+- Add `sensor.<bar id>_listeners`, the number of people near the listening position, computed
+  from up to three LD2450 radar targets. With a HiFiSync room and a `pose` it also reports
+  `in_spot` and the people's room coordinates.
+- Limit bar volume with a ceiling and a per-gesture step limit; switch the bar screen on, dim or
+  off from the player state and the listeners count.
+- Known limits: the listeners entity is written to the state machine only and is not in the
+  entity registry; HiFiSync rasters are not used in this version; the bar's ESPHome firmware
+  ships separately in the domosenso `music-bar` component.
+
 ## 0.6.0 — pending release
 
 - Add opt-in photo album management for paired frames through `domosenso_photos` 0.2.0 or newer:

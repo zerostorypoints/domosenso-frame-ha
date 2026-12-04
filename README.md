@@ -227,3 +227,146 @@ message or this integration's log lines.
 Known limit: Home Assistant's own `homeassistant.components.websocket_api` DEBUG logging writes
 every received WebSocket command unredacted, so with that logger at DEBUG an album password typed
 on the frame appears in the HA log. Leave that logger at its default level.
+
+## Music bar
+
+A music bar is a separate ESPHome display (class `bar-1920x480`) that shows the playing track,
+the HiFiSync system and room, readings and the people on the sofa. This integration builds the
+bar's content from Home Assistant state and sends it to the node; the bar sends taps and volume
+gestures back as events. The bar's ESPHome firmware ships separately in the domosenso
+`music-bar` component.
+
+Configure bars in YAML under the integration key, next to `endpoints`:
+
+```yaml
+domosenso_frame:
+  endpoints:
+    - id: living_room
+      name: Living room frame
+      dashboard: /lovelace
+      display: {}
+  bars:
+    - id: living_room_bar
+      node: music-bar
+      player: media_player.living_room
+      quality: sensor.living_room_stream_quality
+      source: sensor.living_room_source
+      details:
+        - sensor.amp_temperature
+      readings:
+        amp:
+          - sensor.amp_temperature
+          - sensor.amp_power
+      listeners:
+        targets:
+          - x: sensor.radar_target_1_x
+            y: sensor.radar_target_1_y
+          - x: sensor.radar_target_2_x
+            y: sensor.radar_target_2_y
+        pose: {x_m: 2.0, y_m: 0.5, rotation_deg: 180}
+        zone: {width_m: 2.4, depth_m: 1.2}
+        spot_radius_m: 0.5
+      volume: {ceiling: 60, max_gesture: 10, step: 1}
+      screen: {dim_level: 40, wake_s: 30, off_hold_s: 120}
+      dwell: {component_s: 3, overview_s: 4}
+      lang: en
+```
+
+At most 8 bars. A bar entry with an unknown key, a missing required key or an out-of-range value
+is rejected when the configuration loads. `id` values must be unique.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `id` | required | Lowercase letters, digits and `_`, starting with a letter, up to 40 characters. Names the listeners entity and tags the bar's events. |
+| `node` | required | ESPHome node name (`music-bar`); `-` becomes `_` in the action names. |
+| `player` | required | `media_player.*` entity the bar shows and controls. A HiFiSync-mapped player also supplies the system and room drawing. |
+| `quality`, `source` | none | `sensor.*` entities shown as the stream quality and source. |
+| `details` | none | Up to 16 `sensor.*` entities sent as extra readings of the current track. Unavailable ones are left out. |
+| `readings` | none | Up to 32 components, each a list of up to 16 `sensor.*` entities, sent per component. Component names are lowercase letters, digits, `_` and `-`. |
+| `listeners` | none | Radar based people counting, see below. Without it the bar has no listeners and the screen never dims for presence. |
+| `volume.ceiling` | 60 | Highest volume (0-100) the bar can raise to. |
+| `volume.max_gesture` | 10 | Largest change (1-100) one gesture can make, up or down. |
+| `volume.step` | 1 | Volume step (1-20) sent to the bar in its settings. |
+| `screen.dim_level` | 40 | Brightness (0-100 %) when dimmed, sent to the bar in its settings. |
+| `screen.wake_s` | 30 | Seconds (1-3600) a touch keeps the screen on. |
+| `screen.off_hold_s` | 120 | Seconds (0-86400) the screen stays dimmed after the last listener left, before it turns off. |
+| `dwell.component_s` | 3 | Seconds (1-60) per system component, sent to the bar in its settings. |
+| `dwell.overview_s` | 4 | Seconds (1-60) for the overview, sent to the bar in its settings. |
+| `lang` | HA language if `en`, `de` or `pl`, else `en` | Language of the bar's fixed texts. |
+
+Keys under `listeners`:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `targets` | required | 1 to 3 pairs of `sensor.*` entities holding an LD2450 target's `x` and `y` in millimetres. A target at 0, 0 or an unreadable value is ignored. |
+| `pose` | none | Where the radar sits in the HiFiSync room: `x_m`, `y_m` (-100 to 100), `rotation_deg` (-360 to 360), optional `mirror_x` (default false). Needed for `in_spot`. |
+| `zone.width_m`, `zone.depth_m` | 2.4, 1.2 | Size (0.1-20 m) of the area around the listening position that counts as on the sofa. |
+| `radar_zone` | none | Fallback without `pose` or a HiFiSync room: `x_min_mm`, `x_max_mm`, `y_min_mm`, `y_max_mm` (-20000 to 20000) of the area to count. |
+| `spot_radius_m` | 0.5 | Radius (0.05-5 m) around the listening position for `in_spot`. |
+
+### Listeners entity
+
+`sensor.<bar id>_listeners` (for example `sensor.living_room_bar_listeners`) exists only for bars
+with `listeners`. Its state is the number of people in the zone, or `unavailable` when every
+target entity is unavailable or unknown. Attributes:
+
+- `in_spot`: how many people are within `spot_radius_m` of the listening position, or `null` when
+  there is no `pose` or HiFiSync room.
+- `people`: a list of `x_m`, `y_m` and `distance_to_spot_m` (room metres), present only with `pose`
+  and a HiFiSync room.
+- `updated`: ISO timestamp of the last calculation.
+
+It recalculates when a target changes, at most twice per second, and once a minute. The entity has
+no `friendly_name` attribute.
+
+### Protocol
+
+Home Assistant calls these ESPHome actions on the node, as `esphome.<node>_bar_set_model` and so on
+(`-` in the node name becomes `_`):
+
+| Action | Variable | Content |
+| --- | --- | --- |
+| `bar_set_model` | `model` (JSON string) | Static content: language, texts, system components and room placements. Sent on `hello` and when it changes. |
+| `bar_set_values` | `values` (JSON string) | Live content: player, readings, listeners and the last played track. |
+| `bar_set_settings` | `settings` (JSON string) | Volume, screen and dwell settings from the YAML above. Sent on `hello`. |
+| `bar_set_screen` | `mode` | `on`, `dim` or `off`. |
+
+The bar fires the event `esphome.bar_input` with `{bar, kind, target, value}`. Events whose `bar`
+is not a configured `id` are ignored.
+
+| `kind` | `target` | `value` | Effect |
+| --- | --- | --- | --- |
+| `hello` | none | none | The bar (re)started: HA sends model, settings, values and screen mode. |
+| `tap` | `play`, `next`, `prev` | none | `media_player.media_play_pause`, `media_next_track`, `media_previous_track` on `player`. |
+| `tap` | `page` | none | Page change on the bar; no call to the player. |
+| `volume` | none | 0-100 | `media_player.volume_set`, limited by `ceiling` and `max_gesture`. |
+| `wake` | none | none | Touch: the screen is on for `wake_s` seconds. |
+| `screen` | `on`, `off` | none | The bar reports its own screen change; HA stops or resumes pushing values. |
+
+### Limits
+
+- The model is at most 32768 bytes. A larger one is cut in this order: component labels, components
+  from the end, the room, the system. HA logs one warning naming what was dropped.
+- HA sends `bar_set_values` at most twice per second; a change inside that window is sent once, with
+  the latest state, when it ends. Unchanged values are not resent.
+- The listeners entity is written at most twice per second.
+- The bar sends `volume` at most 5 times per second, with a trailing final value.
+- Absolute volume requests are limited to `ceiling` and to `max_gesture` away from the current
+  volume. An unavailable node does not stop the integration; failed calls are logged at debug level.
+
+### Screen states
+
+The screen is `on` while the player is `playing`. Otherwise it is `dim` (to `dim_level`) while
+someone is on the sofa, and for `off_hold_s` seconds after the last listener left. After that it
+is `off`. Without `listeners`, an idle player turns the screen off at once. A touch on the bar
+(`wake`) turns it on for `wake_s` seconds. While the screen is off HA sends no values and pushes the
+current ones when it turns on again.
+
+### Known limits in this version
+
+- The listeners entity is not in the entity registry: it has no unique id, cannot be renamed or
+  assigned to an area, and disappears from the state machine when the integration unloads.
+- HiFiSync rasters (drawn component and room images) are not used; the bar shows the system and
+  room as lists and positions.
+- The bar's ESPHome firmware is not in this repository; install the domosenso `music-bar`
+  component for it.
