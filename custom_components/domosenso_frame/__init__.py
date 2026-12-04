@@ -32,7 +32,7 @@ from . import photo_albums_api
 from .onboarding import endpoint_with_options
 from .timers import validate_mapping as validate_timers
 from .bar_config import validate_all as validate_bars
-from .bar_runtime import BarRuntime, watched as bar_watched
+from .bar_runtime import BarRuntime, call_logged, watched as bar_watched
 from .sensor import Listeners, entity_id as listeners_entity, watched as listeners_watched
 
 DOMAIN='domosenso_frame'
@@ -205,7 +205,7 @@ def _start_bars(hass,state,bars,later):
     # One runtime per bar: state changes and esphome.bar_input events in, ESPHome bar actions out.
     if not bars:return
     def call_service(domain,service,data):
-        if hass.data.get(DOMAIN) is state:hass.async_create_task(hass.services.async_call(domain,service,data))
+        if hass.data.get(DOMAIN) is state:hass.async_create_task(call_logged(hass.services,domain,service,data))
     def provider(player):
         read=hass.data.get('hifisync',{}).get('studio_snapshot_v1')
         return read(player) if read else None

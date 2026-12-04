@@ -1,6 +1,7 @@
 """Music bar runtime: drives one ESPHome bar through its API actions and handles its esphome.bar_input events.
 Pure controller over injected service, state, timer and clock hooks so it runs without Home Assistant in tests."""
 import logging
+import math
 from .bar_model import build_model, build_values, encode, update_last_played
 from .hifisync_bridge import sanitize
 from .sensor import entity_id as listeners_entity
@@ -10,6 +11,12 @@ MIN_INTERVAL=0.5
 PERIOD=5
 LANGS=('en','de','pl')
 TAPS={'play':'media_play_pause','next':'media_next_track','prev':'media_previous_track'}
+
+async def call_logged(services,domain,service,data):
+    """Run a service call as a task body; a missing service (node not connected yet) must not escape the task."""
+    try:await services.async_call(domain,service,data)
+    except Exception:
+        (_LOGGER.debug if domain=='esphome' else _LOGGER.warning)('Service %s.%s failed',domain,service,exc_info=True)
 
 def screen_mode(player_state,listeners_count,absent_since,now,off_hold_s):
     if player_state=='playing':return 'on'
@@ -114,6 +121,7 @@ class BarRuntime:
         mode=self.mode()
         if force or mode!=self.last_screen:
             self.last_screen=mode;self.send('screen','mode',mode)
+            if mode!='off' and self.screen_off:self.screen_off=False;self.push(True)
 
     def entity_changed(self,entity):
         if self.closed or entity not in self.watched:return
@@ -131,9 +139,10 @@ class BarRuntime:
         if self.wake_timer:self.wake_timer()
         self.wake_timer=self.later(wake_s,self.evaluate)
         self.evaluate()
+        if self.screen_off:self.screen_off=False;self.push(True)
 
     def volume(self,value):
-        if type(value) not in (int,float):return
+        if type(value) not in (int,float) or not math.isfinite(value):return
         s=self.states.get(self.config['player'])
         level=(s.attributes or {}).get('volume_level') if s is not None else None
         current=round(level*100) if isinstance(level,(int,float)) else 0

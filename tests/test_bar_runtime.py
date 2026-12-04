@@ -1,4 +1,5 @@
 """Bar runtime: protocol, input events and screen state, using fakes (no Home Assistant needed)."""
+import asyncio
 import importlib
 import json
 import sys
@@ -195,7 +196,7 @@ def test_screen_off_event_stops_values_until_on():
     rig = Rig()
     rig.player('idle')
     rig.event('screen', 'off')
-    rig.player('playing', media_title='A')
+    rig.player('idle', media_title='A')
     rig.rt.entity_changed(PLAYER)
     assert rig.services('set_values') == []
     rig.event('screen', 'on')
@@ -283,3 +284,56 @@ def test_service_failure_does_not_raise():
     rig.rt.call_service = fail
     rig.event('hello')
     rig.event('tap', 'play')
+
+
+def test_screen_off_then_wake_pushes_values():
+    rig = Rig()
+    rig.player('idle')
+    rig.event('screen', 'off')
+    rig.player('idle', media_title='Stale')
+    rig.event('wake')
+    assert rig.services('set_screen')[-1][1] == {'mode': 'on'}
+    assert len(rig.services('set_values')) == 1
+    rig.player('paused', media_title='Fresh')
+    rig.rt.entity_changed(PLAYER)
+    rig.advance(1)
+    assert json.loads(rig.services('set_values')[-1][1]['values'])['player']['title'] == 'Fresh'
+
+
+def test_screen_off_then_playing_pushes_values():
+    rig = Rig()
+    rig.player('idle')
+    rig.event('screen', 'off')
+    rig.player('playing', media_title='A')
+    rig.rt.entity_changed(PLAYER)
+    assert rig.services('set_screen')[-1][1] == {'mode': 'on'}
+    values = rig.services('set_values')
+    assert len(values) == 1 and json.loads(values[0][1]['values'])['player']['title'] == 'A'
+    rig.player('playing', media_title='B')
+    rig.rt.entity_changed(PLAYER)
+    rig.advance(1)
+    assert len(rig.services('set_values')) == 2
+
+
+def test_volume_rejects_non_finite_values():
+    rig = Rig()
+    for value in (float('nan'), float('inf'), float('-inf')):
+        rig.event('volume', None, value)
+    assert rig.calls == []
+
+
+def test_call_logged_contains_service_errors():
+    class Services:
+        async def async_call(self, domain, service, data):
+            raise RuntimeError('ServiceNotFound')
+    asyncio.run(runtime.call_logged(Services(), 'esphome', 'bar_node_bar_set_model', {}))
+    asyncio.run(runtime.call_logged(Services(), 'media_player', 'media_play_pause', {}))
+
+
+def test_call_logged_passes_the_call_through():
+    seen = []
+    class Services:
+        async def async_call(self, domain, service, data):
+            seen.append((domain, service, data))
+    asyncio.run(runtime.call_logged(Services(), 'media_player', 'volume_set', {'a': 1}))
+    assert seen == [('media_player', 'volume_set', {'a': 1})]

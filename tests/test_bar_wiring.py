@@ -1,4 +1,5 @@
 """__init__ wiring of the bar runtimes with a fake hass (homeassistant itself is stubbed)."""
+import asyncio
 import importlib
 import importlib.abc
 import importlib.machinery
@@ -65,10 +66,13 @@ def test_bars_started_dispatch_and_cleanup():
     init = load()
     calls, timers, tasks = [], [], []
     states = {}
+    async def async_call(d, s, data):
+        calls.append((d, s, data))
+
     hass = SimpleNamespace(
         bus=Bus(), states=SimpleNamespace(get=states.get), config=SimpleNamespace(language='de'),
         data={init.DOMAIN: None},
-        services=SimpleNamespace(async_call=lambda d, s, data: (calls.append((d, s, data)), 'coro')[1]),
+        services=SimpleNamespace(async_call=async_call),
         async_create_task=tasks.append)
     state = {}
     hass.data[init.DOMAIN] = state
@@ -78,8 +82,9 @@ def test_bars_started_dispatch_and_cleanup():
     init._start_bars(hass, state, [bar], lambda delay, fn: (timers.append(fn), lambda: timers.remove(fn))[1])
     assert state['bars_close'] and timers
     hass.bus.fire('esphome.bar_input', {'bar': 'living', 'kind': 'tap', 'target': 'play', 'value': None})
+    assert len(tasks) == 1
+    asyncio.run(tasks[0])
     assert calls == [('media_player', 'media_play_pause', {'entity_id': 'media_player.living_room'})]
-    assert tasks == ['coro']
     hass.bus.fire('esphome.bar_input', {'bar': 'other', 'kind': 'tap', 'target': 'play', 'value': None})
     assert len(calls) == 1
     state['bars_close']()
@@ -91,3 +96,4 @@ def test_no_bars_starts_nothing():
     state = {}
     init._start_bars(SimpleNamespace(), state, [], None)
     assert 'bars_close' not in state
+
