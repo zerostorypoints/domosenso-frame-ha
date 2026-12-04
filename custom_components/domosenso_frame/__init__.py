@@ -31,6 +31,8 @@ from .control_api import setup as setup_controls
 from . import photo_albums_api
 from .onboarding import endpoint_with_options
 from .timers import validate_mapping as validate_timers
+from .bar_config import validate_all as validate_bars
+from .sensor import Listeners, entity_id as listeners_entity, watched as listeners_watched
 
 DOMAIN='domosenso_frame'
 LABEL=vol.All(str,vol.Length(min=1,max=80))
@@ -47,6 +49,7 @@ ENDPOINT=vol.Schema({vol.Required('id'):vol.Match(r'^[a-z][a-z0-9_-]{0,39}$'),vo
     vol.Optional('calendars',default=[]):vol.All([cv.entity_id],vol.Length(max=16))})
 CONFIG_SCHEMA=vol.Schema({vol.Optional(DOMAIN):vol.Schema({vol.Optional('demo',default=False):cv.boolean,
     vol.Optional('stale_seconds',default=900):vol.All(int,vol.Range(min=60,max=86400)),
+    vol.Optional('bars'):validate_bars,
     vol.Required('endpoints'):vol.All([ENDPOINT],vol.Length(min=1,max=16))})},extra=vol.ALLOW_EXTRA)
 
 async def async_setup(hass,config):
@@ -67,6 +70,7 @@ async def async_setup_entry(hass,entry):
         failed=hass.data.get(DOMAIN,{})
         if radar:=failed.get('radar'):radar.close()
         if cancel:=failed.get('radar_cancel'):cancel()
+        if close:=failed.get('listeners_close'):close()
         if close:=failed.get('assistant_refresh_close'):await close()
         for cancel in failed.get('subscriptions',[]):cancel()
         hass.data.pop(DOMAIN,None)
@@ -88,6 +92,7 @@ async def async_unload_entry(hass,entry):
     for unsubscribe in list(state.get('subscriptions',())):unsubscribe()
     if radar:=state.get('radar'):radar.close()
     if cancel:=state.get('radar_cancel'):cancel()
+    if close:=state.get('listeners_close'):close()
     if controls:=state.get('controls'):controls.closed=True
     if close:=state.get('timers_close'):await close()
     if close:=state.get('assistant_refresh_close'):await close()
@@ -163,11 +168,34 @@ async def _async_setup_bridge(hass,settings,source,entry_id=None):
             if event.data.get('entity_id') in radar_sources(endpoint.get('radar',{})):radar.refresh(eid)
     state['radar_cancel']=hass.bus.async_listen('state_changed',radar_changed)
     for eid in endpoints:radar.refresh(eid)
+    _start_listeners(hass,state,settings.get('bars',[]),later)
     for command in [layout_get,layout_save,profile,begin,finish,status,data,display,dashboard,subscribe,devices,approve,revoke,remove_device,screen]:register_command(hass,command)
     await register_static_paths(hass,[StaticPathConfig('/domosenso_frame/hifisync-panel.js',str(Path(__file__).with_name('hifisync-panel.js')),False),StaticPathConfig('/domosenso_frame/timer-panel.js',str(Path(__file__).with_name('timer-panel.js')),False),StaticPathConfig('/domosenso_frame/assistant-panel.js',str(Path(__file__).with_name('assistant-panel.js')),False),StaticPathConfig('/domosenso_frame/panel.js',str(Path(__file__).with_name('panel.js')),False),StaticPathConfig('/domosenso_frame/editor.js',str(Path(__file__).with_name('editor.js')),False),StaticPathConfig('/domosenso_frame/editor-model.js',str(Path(__file__).with_name('editor-model.js')),False),StaticPathConfig('/domosenso_frame/ui/0.1.0',str(Path(__file__).parent/'ui/0.1.0'),False)])
     frontend.async_register_built_in_panel(hass,'custom',sidebar_title='DomoSenso Frame',sidebar_icon='mdi:tablet-dashboard',frontend_url_path=DOMAIN,require_admin=True,
       config={'_panel_custom':{'name':'domosenso-frame-panel','module_url':'/domosenso_frame/panel.js','embed_iframe':False,'trust_external':False}})
     return True
+
+def _start_listeners(hass,state,bars,later):
+    # Radar target changes recompute sensor.<bar>_listeners; HiFiSync has no change event, so a timer also does.
+    bars=[b for b in bars if 'listeners' in b]
+    if not bars:return
+    def write(eid,value,attrs):
+        if hass.data.get(DOMAIN) is state:hass.states.async_set(eid,value,attrs)
+    def provider(player):
+        read=hass.data.get('hifisync',{}).get('studio_snapshot_v1')
+        return read(player) if read else None
+    controller=Listeners(bars,hass.states,write,later,monotonic_time.monotonic,provider,dt_util.utcnow)
+    watching=set().union(*(listeners_watched(b) for b in bars))
+    @callback
+    def target_changed(event):
+        if event.data.get('entity_id') in watching:controller.refresh_for(event.data['entity_id'])
+    unsubscribe=hass.bus.async_listen('state_changed',target_changed)
+    def close():
+        unsubscribe();controller.close()
+        for bar in bars:hass.states.async_remove(listeners_entity(bar))
+    state['listeners_close']=close
+    for bar in bars:controller.refresh(bar['id'])
+    controller.start_periodic()
 
 def command(command_name,**fields):
     return websocket_api.websocket_command({vol.Required('type'):DOMAIN+'/'+command_name,**{vol.Required(k):v for k,v in fields.items()}})
