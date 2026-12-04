@@ -1,0 +1,118 @@
+"""Bar model and values with fakes (no Home Assistant needed)."""
+import importlib
+import json
+import logging
+import sys
+import types
+from datetime import datetime, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+pkg = types.ModuleType('bar_model_package')
+pkg.__path__ = [str(Path(__file__).parents[1] / 'custom_components/domosenso_frame')]
+sys.modules[pkg.__name__] = pkg
+bar_model = importlib.import_module('bar_model_package.bar_model')
+bridge = importlib.import_module('bar_model_package.hifisync_bridge')
+
+NOW = datetime(2026, 12, 4, 12, tzinfo=timezone.utc)
+RAW = json.loads((Path(__file__).parent / 'fixtures/bar/snapshot.json').read_text())
+CONFIG = {'id': 'living', 'node': 'bar-node', 'player': 'media_player.living_room',
+          'quality': 'sensor.living_quality', 'source': 'sensor.living_source',
+          'details': ['sensor.living_rate', 'sensor.living_gone'],
+          'readings': {'amp': ['sensor.amp_temp']}}
+
+
+def projection():
+    return bridge.sanitize(RAW, NOW)
+
+
+def st(state, **attrs):
+    return SimpleNamespace(state=state, attributes=attrs)
+
+
+def states(**extra):
+    base = {
+        'media_player.living_room': st('playing', media_title='So What', media_artist='Miles Davis',
+                                       media_album_name='Kind of Blue', app_name='Demo Music',
+                                       volume_level=0.32, media_position=12, media_duration=545,
+                                       entity_picture='/api/media_player_proxy/media_player.living_room?token=t'),
+        'sensor.living_quality': st('24/96'), 'sensor.living_source': st('Streaming'),
+        'sensor.living_rate': st('96', unit_of_measurement='kHz', friendly_name='Rate'),
+        'sensor.living_gone': st('unavailable'),
+        'sensor.amp_temp': st('41.5', unit_of_measurement='°C', friendly_name='Amp temperature'),
+    }
+    return {**base, **extra}
+
+
+def test_model_orders_system_like_ramka():
+    model = bar_model.build_model(CONFIG, projection(), 'en', None)
+    assert [c['key'] for c in model['system']['components']] == ['streamer', 'amp', 'sub', 'speakers', 'speakers']
+    assert model['system']['name'] == 'Demo Hi-Fi'
+    assert model['system']['components'][0] == {'key': 'streamer', 'label': 'Network Streamer', 'role': 'source', 'image': None}
+    assert model['v'] == 1 and model['class'] == 'bar-1920x480' and model['lang'] == 'en'
+    assert model['strings']['last_played'] == 'Last played'
+
+
+def test_model_without_snapshot_has_no_system_or_room():
+    model = bar_model.build_model(CONFIG, None, 'pl', None)
+    assert model['system'] is None and model['room'] is None
+    assert model['strings']['last_played'] == 'Ostatnio grane'
+
+
+def test_room_keeps_placements_in_metres():
+    room = bar_model.build_model(CONFIG, projection(), 'de', None)['room']
+    assert room['widthM'] == 4.6 and room['lengthM'] == 6.2 and room['image'] is None
+    assert [(p['role'], p['xM'], p['yM']) for p in room['placements']] == [
+        ('left', 1.2, 0.5), ('right', 3.4, 0.5), ('subwoofer', 0.4, 0.3), ('listening', 2.3, 5.3)]
+
+
+def test_values_from_demo_player_playing():
+    v = bar_model.build_values(CONFIG, states(), {'count': 1, 'in_spot': True, 'people': None}, None)
+    p = v['player']
+    assert (p['state'], p['title'], p['artist'], p['album'], p['service']) == (
+        'playing', 'So What', 'Miles Davis', 'Kind of Blue', 'Demo Music')
+    assert p['volume'] == 32 and p['position'] == 12 and p['duration'] == 545
+    assert p['cover'] == '/api/media_player_proxy/media_player.living_room?token=t'
+    assert p['quality'] == '24/96' and p['source'] == 'Streaming'
+    assert p['details'] == [{'label': 'Rate', 'value': '96 kHz', 'state': 'ok'}]
+    assert v['readings'] == {'amp': [{'label': 'Amp temperature', 'value': '41.5 °C', 'state': 'ok'}]}
+    assert v['listeners']['count'] == 1
+
+
+def test_values_radio_without_duration_or_cover():
+    radio = st('playing', media_title='Jazz FM', app_name='Radio', volume_level=0.5, entity_picture=None)
+    p = bar_model.build_values(CONFIG, states(**{'media_player.living_room': radio}), None, None)['player']
+    assert p['duration'] is None and p['position'] is None and p['cover'] is None
+    assert p['artist'] is None and p['volume'] == 50
+
+
+def test_last_played_kept_when_paused():
+    playing = bar_model.build_values(CONFIG, states(), None, None)
+    memory = bar_model.update_last_played(None, playing['player'])
+    assert memory == {'title': 'So What', 'artist': 'Miles Davis', 'album': 'Kind of Blue',
+                      'cover': '/api/media_player_proxy/media_player.living_room?token=t'}
+    paused = states(**{'media_player.living_room': st('paused', media_title='Other', volume_level=0.1)})
+    values = bar_model.build_values(CONFIG, paused, None, memory)
+    assert values['last_played'] == memory
+    assert bar_model.update_last_played(memory, values['player']) == memory
+
+
+def test_model_over_limit_is_cut_and_logged(caplog):
+    raw = json.loads(json.dumps(RAW))
+    comps = [{'id': f'c{i}', 'label': 'L' * 120, 'role': 'amplifier', 'quantity': 1} for i in range(60)]
+    raw['snapshot']['system'] = {'id': 's', 'name': 'Big', 'components': comps, 'rack': []}
+    huge = bridge.sanitize(raw, NOW)
+    big = lambda cid: 'https://example.invalid/' + 'x' * 700 + cid
+    with caplog.at_level(logging.WARNING):
+        model = bar_model.build_model(CONFIG, huge, 'en', big)
+    assert bar_model.fits(bar_model.encode(model))
+    parts = model['system']['components']
+    assert 0 < len(parts) < 60 and all(p['label'] is None for p in parts)
+    assert parts[0]['key'] == 'c0'
+    assert sum('exceeds' in r.message for r in caplog.records) == 1
+
+
+def test_small_model_is_untouched_and_labels_kept(caplog):
+    model = bar_model.build_model(CONFIG, projection(), 'en', None)
+    assert all(c['label'] for c in model['system']['components']) and not caplog.records
+    assert bar_model.encode({'a': 'ż'}) == '{"a":"ż"}' and bar_model.fits('x' * 32768) and not bar_model.fits('x' * 32769)
