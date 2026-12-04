@@ -20,7 +20,7 @@ def system_parts(system):
     for cid in (i for row in system.get('rack',[]) for i in row):
         order.setdefault(cid,len(order))
     components=sorted(system.get('components',[]),key=lambda c:order.get(c['id'],float('inf')))
-    return [c for c in components for _ in range(c['quantity'])]
+    return [(c,i) for c in components for i in range(c['quantity'])]
 
 def room_parts(room):
     """Ramka order (roomParts): left, right, subwoofers; listening position last."""
@@ -29,12 +29,22 @@ def room_parts(room):
     return [{'role':p['role'],'xM':p['xM'],'yM':p['yM'],'rotationDeg':p.get('rotationDeg')} for p in placements]
 
 def _cut(model):
-    """Drop component labels first, then components from the end, until the payload fits."""
-    parts=model['system']['components'] if model['system'] else []
+    """Shrink until the payload fits: labels, components from the end, room, system. One warning names the cuts."""
     if fits(encode(model)):return model
-    for part in parts:part['label']=None
-    while parts and not fits(encode(model)):parts.pop()
-    _LOGGER.warning('Music bar model exceeds %d bytes; trimmed to %d components',LIMIT,len(parts))
+    cuts=[]
+    parts=model['system']['components'] if model['system'] else []
+    if any(p['label'] is not None for p in parts):
+        for part in parts:part['label']=None
+        cuts.append('component labels')
+    if not fits(encode(model)) and parts:
+        total=len(parts)
+        while parts and not fits(encode(model)):parts.pop()
+        cuts.append('%d of %d components'%(total-len(parts),total))
+    if not fits(encode(model)) and model['room'] is not None:
+        model['room']=None;cuts.append('room')
+    if not fits(encode(model)) and model['system'] is not None:
+        model['system']=None;cuts.append('system')
+    _LOGGER.warning('Music bar model exceeds %d bytes; dropped %s',LIMIT,', '.join(cuts))
     return model
 
 def build_model(config,projection,lang,image_url=None):
@@ -43,8 +53,8 @@ def build_model(config,projection,lang,image_url=None):
     if snapshot:
         s=snapshot['system']
         system={'name':s['name'],'components':[
-            {'key':c['id'],'label':c['label'],'role':c['role'],
-             'image':image_url(c['id']) if image_url else None} for c in system_parts(s)]}
+            {'key':'%s:%d'%(c['id'],i),'id':c['id'],'index':i,'label':c['label'],'role':c['role'],
+             'image':image_url(c['id']) if image_url else None} for c,i in system_parts(s)]}
         r=snapshot.get('room')
         if r:room={'widthM':r['widthM'],'lengthM':r['lengthM'],'placements':room_parts(r),'image':None}
     return _cut({'v':1,'class':CLASS,'lang':lang,'strings':strings(lang),'system':system,'room':room})

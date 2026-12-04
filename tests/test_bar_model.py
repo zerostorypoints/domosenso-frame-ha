@@ -46,9 +46,11 @@ def states(**extra):
 
 def test_model_orders_system_like_ramka():
     model = bar_model.build_model(CONFIG, projection(), 'en', None)
-    assert [c['key'] for c in model['system']['components']] == ['streamer', 'amp', 'sub', 'speakers', 'speakers']
+    comps = model['system']['components']
+    assert [c['key'] for c in comps] == ['streamer:0', 'amp:0', 'sub:0', 'speakers:0', 'speakers:1']
+    assert [(c['id'], c['index']) for c in comps[3:]] == [('speakers', 0), ('speakers', 1)]
     assert model['system']['name'] == 'Demo Hi-Fi'
-    assert model['system']['components'][0] == {'key': 'streamer', 'label': 'Network Streamer', 'role': 'source', 'image': None}
+    assert model['system']['components'][0] == {'key': 'streamer:0', 'id': 'streamer', 'index': 0, 'label': 'Network Streamer', 'role': 'source', 'image': None}
     assert model['v'] == 1 and model['class'] == 'bar-1920x480' and model['lang'] == 'en'
     assert model['strings']['last_played'] == 'Last played'
 
@@ -108,7 +110,7 @@ def test_model_over_limit_is_cut_and_logged(caplog):
     assert bar_model.fits(bar_model.encode(model))
     parts = model['system']['components']
     assert 0 < len(parts) < 60 and all(p['label'] is None for p in parts)
-    assert parts[0]['key'] == 'c0'
+    assert parts[0]['key'] == 'c0:0'
     assert sum('exceeds' in r.message for r in caplog.records) == 1
 
 
@@ -116,3 +118,30 @@ def test_small_model_is_untouched_and_labels_kept(caplog):
     model = bar_model.build_model(CONFIG, projection(), 'en', None)
     assert all(c['label'] for c in model['system']['components']) and not caplog.records
     assert bar_model.encode({'a': 'ż'}) == '{"a":"ż"}' and bar_model.fits('x' * 32768) and not bar_model.fits('x' * 32769)
+
+
+def _big_projection(components=0, placements=0, quantity=1):
+    comps = [{'id': f'c{i}', 'label': 'L' * 200, 'role': 'amplifier', 'quantity': quantity} for i in range(components)]
+    room = {'name': 'R', 'widthM': 4.0, 'lengthM': 5.0, 'heightM': None,
+            'placements': [{'role': 'listening', 'xM': 1.123456789, 'yM': 2.123456789, 'rotationDeg': None}] * placements}
+    return {'snapshot': {'version': 1, 'revision': 'r', 'system': {'id': 's', 'name': 'S', 'components': comps, 'rack': []},
+                         'room': room}, 'stale': False, 'validUntil': 'x'}
+
+
+def test_cut_stops_after_labels_when_enough(caplog):
+    # 256 parts with long labels do not fit; blanking labels alone does.
+    with caplog.at_level(logging.WARNING):
+        model = bar_model.build_model(CONFIG, _big_projection(components=64, quantity=4), 'en', None)
+    parts = model['system']['components']
+    assert bar_model.fits(bar_model.encode(model)) and len(parts) == 256 and all(p['label'] is None for p in parts)
+    assert model['room'] is not None
+    messages = [r.message for r in caplog.records]
+    assert len(messages) == 1 and 'component labels' in messages[0] and 'components' not in messages[0].replace('component labels', '')
+
+
+def test_cut_drops_room_when_it_alone_is_too_large(caplog):
+    with caplog.at_level(logging.WARNING):
+        model = bar_model.build_model(CONFIG, _big_projection(components=0, placements=1000), 'en', None)
+    assert bar_model.fits(bar_model.encode(model)) and model['room'] is None
+    assert model['system']['components'] == []
+    assert len(caplog.records) == 1 and 'room' in caplog.records[0].message

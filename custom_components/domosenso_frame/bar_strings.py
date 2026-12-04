@@ -5,7 +5,7 @@ STRINGS={
  'de':{'last_played':'Zuletzt gespielt','system':'Anlage','room':'Raum','listeners':'Zuhörer',
        'unavailable':'Nicht verfügbar','paused':'Pausiert','idle':'Bereit','playing':'Wiedergabe'},
  'pl':{'last_played':'Ostatnio grane','system':'System','room':'Pokój','listeners':'Słuchacze',
-       'unavailable':'Niedostępne','paused':'Wstrzymano','idle':'Bezczynny','playing':'Gra'},
+       'unavailable':'Niedostępne','paused':'Wstrzymano','idle':'Gotowe','playing':'Gra'},
 }
 DEFAULT='en'
 
