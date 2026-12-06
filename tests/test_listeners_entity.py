@@ -128,6 +128,31 @@ def test_periodic_recompute_picks_up_snapshot_expiry():
     assert 'people' not in rig.writes[-1][2]
 
 
+def test_no_write_when_nothing_changed():
+    rig = Rig()
+    rig.target(1, '0', '5300')
+    rig.ctl.refresh('living')
+    rig.advance(1.0)
+    rig.ctl.refresh('living')
+    rig.ctl.start_periodic()
+    rig.advance(61)
+    assert len(rig.writes) == 1
+
+
+def test_jitter_below_five_cm_is_not_written():
+    rig = Rig()
+    rig.target(1, '0', '5300')
+    rig.ctl.refresh('living')
+    rig.advance(1.0)
+    rig.target(1, '12', '5306')
+    rig.ctl.refresh('living')
+    assert len(rig.writes) == 1
+    rig.advance(1.0)
+    rig.target(1, '300', '5300')
+    rig.ctl.refresh('living')
+    assert len(rig.writes) == 2
+
+
 def test_entities_follow_targets():
     assert sensor.watched(bar_config.validate(BAR)) == {t[k] for t in TARGETS for k in 'xy'}
 

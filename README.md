@@ -263,7 +263,7 @@ domosenso_frame:
             y: sensor.radar_target_1_y
           - x: sensor.radar_target_2_x
             y: sensor.radar_target_2_y
-        pose: {x_m: 2.0, y_m: 0.5, rotation_deg: 180}
+        pose: {x_m: 2.0, y_m: 0.5, rotation_deg: 0}
         zone: {width_m: 2.4, depth_m: 1.2}
         spot_radius_m: 0.5
       volume: {ceiling: 60, max_gesture: 10, step: 1}
@@ -312,11 +312,12 @@ with `listeners`. Its state is the number of people counted (see `pose` and `rad
 
 - `in_spot`: how many people are within `spot_radius_m` of the listening position, or `null`
   unless `pose` and a HiFiSync room with a `listening` placement are available.
-- `people`: a list of `x_m`, `y_m` and `distance_to_spot_m` (room metres), present only under the same
-  condition.
-- `updated`: ISO timestamp of the last calculation.
+- `people`: a list of `x_m`, `y_m` and `distance_to_spot_m` (room metres, in 5 cm steps), present only
+  under the same condition.
+- `updated`: ISO timestamp of the last change.
 
-It recalculates when a target changes, at most twice per second, and once a minute. The entity has
+It recalculates when a target changes, at most twice per second, and once a minute, and writes only
+when the count, `in_spot` or a position changes. The entity has
 no `friendly_name` attribute.
 
 ### Protocol

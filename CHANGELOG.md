@@ -10,6 +10,8 @@
   from up to three LD2450 radar targets. With a `pose` and a HiFiSync room that has a
   `listening` placement, the count is limited to the zone around that position and the sensor also
   reports `in_spot` and the people's room coordinates.
+- The bar screen stays on while the player buffers between tracks; failed ESPHome calls to a
+  disconnected bar are logged at debug, not as Home Assistant errors.
 - Limit bar volume with a ceiling and a per-gesture change limit; switch the bar screen on, dim or
   off from the player state and the listeners count.
 - Known limits: the listeners entity is written to the state machine only and is not in the

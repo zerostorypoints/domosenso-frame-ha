@@ -28,6 +28,7 @@ WITH_LISTENERS = {**BAR, 'listeners': {
 
 
 def test_screen_on_while_playing(): assert screen_mode('playing', 0, 10.0, 500.0, 120) == 'on'
+def test_screen_stays_on_while_buffering_between_tracks(): assert screen_mode('buffering', None, None, 0.0, 120) == 'on'
 def test_screen_dim_when_idle_and_someone_sits(): assert screen_mode('paused', 1, None, 0.0, 120) == 'dim'
 def test_screen_stays_dim_within_hold(): assert screen_mode('idle', 0, 100.0, 219.0, 120) == 'dim'
 def test_screen_off_after_hold(): assert screen_mode('idle', 0, 100.0, 220.0, 120) == 'off'
@@ -339,7 +340,7 @@ def test_volume_ignores_non_numeric_strings():
 
 def test_call_logged_contains_service_errors():
     class Services:
-        async def async_call(self, domain, service, data):
+        async def async_call(self, domain, service, data, blocking=False):
             raise RuntimeError('ServiceNotFound')
     asyncio.run(runtime.call_logged(Services(), 'esphome', 'bar_node_bar_set_model', {}))
     asyncio.run(runtime.call_logged(Services(), 'media_player', 'media_play_pause', {}))
@@ -348,7 +349,8 @@ def test_call_logged_contains_service_errors():
 def test_call_logged_passes_the_call_through():
     seen = []
     class Services:
-        async def async_call(self, domain, service, data):
-            seen.append((domain, service, data))
+        async def async_call(self, domain, service, data, blocking=False):
+            seen.append((domain, service, data, blocking))
     asyncio.run(runtime.call_logged(Services(), 'media_player', 'volume_set', {'a': 1}))
-    assert seen == [('media_player', 'volume_set', {'a': 1})]
+    # blocking, so a failure (a disconnected node) raises here and is logged at debug, not by HA as an error
+    assert seen == [('media_player', 'volume_set', {'a': 1}, True)]

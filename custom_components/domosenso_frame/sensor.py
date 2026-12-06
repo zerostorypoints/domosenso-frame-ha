@@ -16,7 +16,7 @@ class Listeners:
     def __init__(self,bars,states,write,later,clock,provider,now):
         self.bars={b['id']:b for b in bars if 'listeners' in b}
         self.states,self.write,self.later,self.clock,self.provider,self.now=states,write,later,clock,provider,now
-        self.last={};self.pending={};self.periodic=None;self.closed=False
+        self.last={};self.written={};self.pending={};self.periodic=None;self.closed=False
 
     def room(self,bar):
         try:
@@ -37,12 +37,19 @@ class Listeners:
         bar=self.bars[bar_id];config=bar['listeners'];self.last[bar_id]=self.clock()
         eid=entity_id(bar)
         if not self.available(config):
-            self.write(eid,'unavailable',{});return
+            self.put(bar_id,eid,'unavailable',{});return
         result=compute(targets(self.states,config),config,self.room(bar))
-        attrs={'in_spot':result['in_spot'],'updated':self.now().isoformat()}
+        attrs={'in_spot':result['in_spot']}
         if result['people'] is not None:
-            attrs['people']=[{k:round(v,3) for k,v in p.items()} for p in result['people']]
-        self.write(eid,result['count'],attrs)
+            # 5 cm steps: a seated person wobbles about +-10 cm, finer steps only feed the recorder.
+            attrs['people']=[{k:round(v*20)/20 for k,v in p.items()} for p in result['people']]
+        self.put(bar_id,eid,result['count'],attrs)
+
+    def put(self,bar_id,eid,state,attrs):
+        """Write only a change: a repeat of the last state and attributes would add a recorder row and a bar push."""
+        if self.written.get(bar_id)==(state,attrs):return
+        self.written[bar_id]=(state,attrs)
+        self.write(eid,state,{**attrs,'updated':self.now().isoformat()} if attrs else attrs)
 
     def refresh(self,bar_id):
         """At most one write per MIN_INTERVAL; a trailing write recomputes from the latest states."""

@@ -14,12 +14,15 @@ TAPS={'play':'media_play_pause','next':'media_next_track','prev':'media_previous
 
 async def call_logged(services,domain,service,data):
     """Run a service call as a task body; a missing service (node not connected yet) must not escape the task."""
-    try:await services.async_call(domain,service,data)
+    # blocking: a call to a disconnected node fails here, at debug, not in Home Assistant's own task as an error.
+    try:await services.async_call(domain,service,data,blocking=True)
     except Exception:
         (_LOGGER.debug if domain=='esphome' else _LOGGER.warning)('Service %s.%s failed',domain,service,exc_info=True)
 
+PLAYING=('playing','buffering')  # buffering between tracks must not blink the screen
+
 def screen_mode(player_state,listeners_count,absent_since,now,off_hold_s):
-    if player_state=='playing':return 'on'
+    if player_state in PLAYING:return 'on'
     if listeners_count:return 'dim'
     if absent_since is not None and now-absent_since<off_hold_s:return 'dim'
     return 'off'

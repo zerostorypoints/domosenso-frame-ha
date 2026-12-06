@@ -66,7 +66,7 @@ def test_bars_started_dispatch_and_cleanup():
     init = load()
     calls, timers, tasks = [], [], []
     states = {}
-    async def async_call(d, s, data):
+    async def async_call(d, s, data, blocking=False):
         calls.append((d, s, data))
 
     hass = SimpleNamespace(
