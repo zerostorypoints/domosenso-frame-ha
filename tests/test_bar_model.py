@@ -145,3 +145,28 @@ def test_cut_drops_room_when_it_alone_is_too_large(caplog):
     assert bar_model.fits(bar_model.encode(model)) and model['room'] is None
     assert model['system']['components'] == []
     assert len(caplog.records) == 1 and 'room' in caplog.records[0].message
+
+
+FIRMWARE_KEYS = {
+    'last_played', 'system', 'room', 'listeners', 'unavailable', 'paused', 'idle', 'playing', 'offline',
+    'overview_system', 'plan', 'of', 'listeners_count', 'in_spot', 'from_spot', 'sub',
+    'listener', 'front_wall', 'side_wall', 'angle', 'player', 'readings', 'input', 'signal', 'quality', 'volume',
+    *('role_' + r for r in ('speaker', 'speakers', 'speaker_pair', 'subwoofer', 'subwoofers', 'subwoofer_pair',
+                            'amplifier', 'source', 'dac', 'processor', 'headphone_amp', 'headphones', 'other')),
+}
+
+
+def test_strings_cover_every_key_the_firmware_reads_in_every_language():
+    strings = importlib.import_module('bar_model_package.bar_strings')
+    for lang, table in strings.STRINGS.items():
+        assert set(table) == FIRMWARE_KEYS, lang
+        assert all(isinstance(v, str) and v for v in table.values()), lang
+        assert '{count}' in table['listeners_count'], lang
+
+
+def test_right_half_strings_follow_the_ramka():
+    model = bar_model.build_model(CONFIG, projection(), 'pl', None)
+    s = model['strings']
+    assert (s['role_speaker_pair'], s['plan'], s['of'], s['listeners_count']) == (
+        'Para kolumn', 'Rzut z góry', 'z', 'Na kanapie: {count}')
+    assert bar_model.build_model(CONFIG, projection(), 'de', None)['strings']['front_wall'] == 'Zur Vorderwand'
