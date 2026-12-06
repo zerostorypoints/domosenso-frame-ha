@@ -30,6 +30,15 @@ def guard_volume(requested,current,ceiling,max_gesture):
     else:result=max(current,min(requested,ceiling,current+max_gesture))
     return max(0,min(100,result))
 
+def number(value):
+    """An event's value as a finite float: ESPHome events carry strings ("42"), tests and other senders numbers."""
+    if type(value) in (int,float):result=float(value)
+    elif isinstance(value,str):
+        try:result=float(value)
+        except ValueError:return None
+    else:return None
+    return result if math.isfinite(result) else None
+
 def watched(config):
     entities={config['player'],*(config.get(k) for k in ('quality','source')),*config.get('details',[])}
     entities.update(e for ids in config.get('readings',{}).values() for e in ids)
@@ -159,7 +168,9 @@ class BarRuntime:
         kind,target=data.get('kind'),data.get('target')
         if kind=='hello':self.hello()
         elif kind=='tap' and target in TAPS:self.act(TAPS[target])
-        elif kind=='volume':self.volume(data.get('value'))
+        elif kind=='volume':
+            value=number(data.get('value'))
+            if value is not None:self.volume(value)
         elif kind=='wake':self.wake()
         elif kind=='screen' and target=='off':
             self.screen_off=True;self.last_screen='off'

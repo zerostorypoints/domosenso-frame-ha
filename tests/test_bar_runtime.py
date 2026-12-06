@@ -322,6 +322,21 @@ def test_volume_rejects_non_finite_values():
     assert rig.calls == []
 
 
+def test_volume_accepts_the_bars_string_value():
+    """ESPHome's homeassistant.event sends every data value as a string."""
+    rig = Rig()
+    rig.player('playing', volume_level=0.40)
+    rig.event('volume', None, '42')
+    assert rig.calls == [('media_player', 'volume_set', {'entity_id': PLAYER, 'volume_level': 0.42})]
+
+
+def test_volume_ignores_non_numeric_strings():
+    rig = Rig()
+    for value in ('abc', 'nan', 'inf', '', None, True):
+        rig.event('volume', None, value)
+    assert rig.calls == []
+
+
 def test_call_logged_contains_service_errors():
     class Services:
         async def async_call(self, domain, service, data):
