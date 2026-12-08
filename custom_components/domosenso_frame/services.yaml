@@ -1,0 +1,3 @@
+co2_shadow_report:
+  name: CO₂ pilot comparison
+  description: Return aggregate scores from the configured shadow study.

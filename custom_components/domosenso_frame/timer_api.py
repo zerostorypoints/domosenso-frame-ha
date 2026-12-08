@@ -288,7 +288,7 @@ def observe_event(engine, event, state_get):
             if instant(event.data.get('finished_at')) != instant(previous['deadline']): return
     # Core timer lifecycle events do not carry the service context; its state does.
     context = event.context.id if event.event_type == 'state_changed' else getattr(getattr(sample, 'context', None), 'id', None)
-    engine.observe(eid, sample, context=context, event=event.event_type)
+    engine.observe(eid, sample, context=context, event=event.event_type, event_at=getattr(event, 'time_fired', None))
     if event.event_type == 'timer.finished' and not engine.data['observations'][eid].get('deadline'):
         from .timers import instant
         finished = instant(event.data.get('finished_at'))

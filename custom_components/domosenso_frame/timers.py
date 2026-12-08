@@ -135,7 +135,7 @@ class Timers:
         async with self.save_lock:
             await self.persist(copy.deepcopy(self.data))
 
-    def observe(self, entity, state, *, context=None, event=None):
+    def observe(self, entity, state, *, context=None, event=None, event_at=None):
         if self.closed: return
         previous = self.data['observations'].get(entity)
         attrs = state.attributes if state else {}
@@ -168,13 +168,17 @@ class Timers:
             operation['observed'] = True
         if new_run:
             record.update(runId=str(uuid.uuid4()), outcome='none')
+            record.pop('completionObservedAt', None)
         elif status == 'paused' and not record['runId']:
             record.update(runId=str(uuid.uuid4()), outcome='none')
+            record.pop('completionObservedAt', None)
         if status == 'idle' and prior_state in ('active', 'paused'):
             old_deadline = instant(record.get('deadline'))
             record['outcome'] = 'inferred_completed' if restoring and prior_state == 'active' and old_deadline and old_deadline <= self.now() else 'unknown'
         if event in ('timer.finished', 'timer.cancelled') and status == 'idle' and record['runId']:
             record['outcome'] = 'completed' if event == 'timer.finished' else 'cancelled'
+            if event == 'timer.finished' and (completed := instant(event_at)):
+                record['completionObservedAt'] = completed.isoformat()
         if status == 'active': record['deadline'] = deadline.isoformat() if deadline else None
         elif status == 'paused': record['deadline'] = None
         if status == 'active' and (new_run or restoring or prior_state == 'paused' or lifecycle_start):
@@ -184,6 +188,12 @@ class Timers:
         if record['runId']: self.data['runs'][self.subject(entity) + ':' + record['runId']] = True
         self.data['observations'][entity] = record
         self.emit(entity)
+
+    def observed_completion(self, entity, run_id):
+        record = self.data['observations'].get(entity, {})
+        if run_id and record.get('runId') == run_id and record.get('outcome') == 'completed':
+            return instant(record.get('completionObservedAt'))
+        return None
 
     def rows(self, endpoint, permitted, devices, write=False):
         mapping = validate_mapping(endpoint.get('timers', {'writeEnabled': False, 'items': []}))

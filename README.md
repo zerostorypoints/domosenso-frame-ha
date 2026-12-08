@@ -14,6 +14,8 @@ panel. The published HACS release remains unchanged until this branch is reviewe
 See [assistant setup, compatibility and verification](docs/assistant.md).
 Opt-in [shared timers and HA time answers](docs/timers.md) are available on this
 development branch, with explicit helper mappings, write grants and alarm targets.
+An opt-in [guided ventilation pilot](docs/co2-proposal.md) uses fresh CO₂ readings
+and a shared HA timer to offer a decision in the classic Ramka dashboard.
 
 ## Install through HACS
 
