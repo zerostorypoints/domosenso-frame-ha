@@ -10,6 +10,7 @@
     "script",
     "automation"
   ],
+  "after_dependencies": ["recorder"],
   "requirements": [],
   "codeowners": [
     "@zerostorypoints"

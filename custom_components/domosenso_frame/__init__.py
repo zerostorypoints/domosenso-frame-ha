@@ -19,6 +19,8 @@ from homeassistant.auth.permissions.const import POLICY_READ
 from homeassistant.util import dt as dt_util
 from .action_metadata import projection_enabled
 from .grants import Grants
+from .home_status_lighting import DEFAULT_LUX_THRESHOLD, MAX_LUX
+from .school_commute import valid_heavy_rain
 from .radar import Radar, validate as validate_radar, sources as radar_sources
 from .layouts import Layouts, Conflict, save_verified
 from .semantics import assess, validate_policy, METRICS
@@ -28,7 +30,7 @@ from .studio_api import setup as setup_studio
 from .assistant_api import setup as setup_assistant
 from .timer_api import setup as setup_timers
 from .control_api import setup as setup_controls
-from . import photo_albums_api
+from . import co2_proposal, photo_albums_api
 from .onboarding import endpoint_with_options
 from .timers import validate_mapping as validate_timers
 
@@ -37,10 +39,133 @@ LABEL=vol.All(str,vol.Length(min=1,max=80))
 SOURCE=vol.Schema({vol.Required('entity'):cv.entity_id,vol.Required('label'):LABEL,
     vol.Optional('metric'):vol.In((*METRICS,'temperature')),vol.Optional('indoor'):cv.boolean,vol.Optional('policy'):validate_policy})
 PHOTO_ALBUMS=vol.Schema({vol.Required('entity'):vol.All(cv.entity_id,vol.Match(r'^sensor\.')),vol.Required('script'):vol.All(cv.entity_id,vol.Match(r'^script\.'))})
+def validate_home_status_agent(settings):
+    if settings.get('home_status_agent') and not settings.get('home_status'):
+        raise vol.Invalid('home_status_agent requires home_status')
+    if settings.get('plant_trial') and not settings.get('home_status'):
+        raise vol.Invalid('plant_trial requires home_status')
+    if settings.get('plant_audit') and not settings.get('home_status_agent'):
+        raise vol.Invalid('plant_audit requires home_status_agent')
+    if settings.get('lighting_advisor') and not settings.get('home_status_agent'):
+        raise vol.Invalid('lighting_advisor requires home_status_agent')
+    if settings.get('school_departures') and not settings.get('home_status_agent'):
+        raise vol.Invalid('school_departures requires home_status_agent')
+    return settings
+
+
+LIGHTING_ADVISOR = vol.Schema({
+    vol.Required('label'): vol.All(str, str.strip, LABEL, vol.Match(r'^[^\x00-\x1f\x7f-\x9f]+$')),
+    vol.Required('light'): vol.All(cv.entity_id, vol.Match(r'^light\.')),
+    vol.Required('illuminance'): vol.All(cv.entity_id, vol.Match(r'^sensor\.')),
+    vol.Optional('presence'): vol.All(cv.entity_id, vol.Match(r'^binary_sensor\.')),
+    vol.Optional('lux_threshold', default=DEFAULT_LUX_THRESHOLD): vol.All(int, vol.Range(min=1, max=MAX_LUX)),
+})
+
+
+def validate_plant_trial(config):
+    if len({config['current_lux'], config['candidate_lux'], config['candidate_temperature']}) != 3:
+        raise vol.Invalid('Plant trial requires three distinct sensor entities')
+    return config
+
+
+PLANT_TRIAL = vol.All(vol.Schema({
+    **{vol.Required(key): vol.All(str, str.strip, vol.Length(min=1, max=40), vol.Match(r'^[^\x00-\x1f\x7f]+$'))
+       for key in ('label', 'current_label', 'candidate_label')},
+    **{vol.Required(key): vol.All(cv.entity_id, vol.Match(r'^sensor\.'))
+       for key in ('current_lux', 'candidate_lux', 'candidate_temperature')},
+    vol.Required('min_temperature_c'): vol.All(vol.Coerce(float), vol.Range(min=0, max=40)),
+}), validate_plant_trial)
+
+
+PLANT_PROFILE = vol.Schema({
+    vol.Required('species'): vol.All(str, str.strip, vol.Length(min=1, max=72)),
+    vol.Required('care'): vol.All(str, str.strip, vol.Length(min=1, max=220)),
+    vol.Required('cold_limit_c'): vol.All(vol.Coerce(float), vol.Range(min=0, max=35)),
+})
+PLANT_WINDOW_EXPOSURE = vol.Schema({
+    vol.Required('window'): vol.All(cv.entity_id, vol.Match(r'^binary_sensor\.')),
+    vol.Required('outside_temperature'): vol.All(cv.entity_id, vol.Match(r'^sensor\.')),
+    vol.Required('label'): vol.All(str, str.strip, vol.Length(min=1, max=72), vol.Match(r'^[^\x00-\x1f\x7f]+$')),
+    vol.Optional('dashboard', default='floorplan'): vol.All(str, vol.Match(r'^[a-z0-9_-]{1,64}$')),
+    vol.Optional('radius_m', default=3): vol.All(vol.Coerce(float), vol.Range(min=.5, max=10)),
+})
+PLANT_AUDIT = vol.Schema({
+    vol.Optional('window_exposure'): PLANT_WINDOW_EXPOSURE,
+    vol.Required('profiles'): vol.All(
+        vol.Schema({vol.All(cv.entity_id, vol.Match(r'^plant\.')): PLANT_PROFILE}), vol.Length(max=64)),
+})
+
+
+def valid_trip(pair):
+    if len(pair) != 2 or not 0 <= pair[0] < pair[1] < 1440:
+        raise vol.Invalid('School timetable expects two increasing minute offsets')
+    return pair
+
+
+SCHOOL_TRIP = vol.All([vol.All(int, vol.Range(min=0,max=1439))], vol.Length(min=2,max=2), valid_trip)
+SCHOOL_TRIP_DAY = vol.Schema({key:vol.All([SCHOOL_TRIP],vol.Length(max=180)) for key in ('outbound','return')},
+                             required=True)
+SCHOOL_BUS = vol.Schema({
+    vol.Required('line'):vol.All(str,vol.Match(r'^[a-zA-Z0-9-]{1,12}$')),
+    vol.Required('home_stop'):LABEL,
+    vol.Required('school_stop'):LABEL,
+    vol.Required('home_walk_minutes'):vol.All(int,vol.Range(min=1,max=40)),
+    vol.Required('school_walk_minutes'):vol.All(int,vol.Range(min=1,max=40)),
+    vol.Required('dates'):vol.All(vol.Schema({vol.Match(r'^\d{4}-\d{2}-\d{2}$'):SCHOOL_TRIP_DAY}),
+                                 vol.Length(min=1,max=400)),
+})
+
+
+SCHOOL_ROUTE = vol.Schema({
+    vol.Required('label'): vol.All(str, str.strip, vol.Length(min=1, max=24),
+                                   vol.Match(r'^[^\x00-\x1f\x7f]+$')),
+    vol.Required('mode'): vol.In(('bike', 'scooter', 'walk')),
+    vol.Required('minutes'): vol.All(int, vol.Range(min=1, max=90)),
+    vol.Optional('bus'): SCHOOL_BUS,
+    vol.Optional('departure_confirmation'):vol.All(cv.entity_id,vol.Match(r'^(?:sensor|binary_sensor)\.')),
+    vol.Optional('rain_walk_minutes'):vol.All(int,vol.Range(min=1,max=90)),
+    # Without it, heavy rain offers every alternative the route declares; `none` keeps only "check the route".
+    vol.Optional('heavy_rain'):vol.In(('bus', 'walk_umbrella', 'none')),
+})
+
+
+SCHOOL_DEPARTURES = vol.All(
+    vol.Schema({vol.All(str, str.strip, vol.Length(min=1, max=120)): vol.All(SCHOOL_ROUTE, valid_heavy_rain)}),
+    vol.Length(min=1, max=8),
+)
+
+CO2_SHADOW=vol.All(vol.Schema({
+    vol.Required('calendar'):vol.All(cv.entity_id,vol.Match(r'^calendar\.')),
+    vol.Required('window'):vol.All(cv.entity_id,vol.Match(r'^(?:binary_sensor|sensor)\.')),
+    vol.Optional('event_end_titles'):vol.All([vol.All(str,str.strip,vol.Length(min=1,max=120))],vol.Length(min=1,max=8)),
+    vol.Optional('home_status'):cv.boolean,
+    vol.Optional('home_status_agent'):cv.boolean,
+    vol.Optional('agent_interval_minutes'):vol.All(int,vol.Range(min=5,max=240)),
+    vol.Optional('lighting_advisor'): LIGHTING_ADVISOR,
+    vol.Optional('plant_trial'): PLANT_TRIAL,
+    vol.Optional('plant_audit'): PLANT_AUDIT,
+    vol.Optional('school_departures'): SCHOOL_DEPARTURES,
+    vol.Optional('school_forecast'): cv.boolean,
+    vol.Optional('closed_state',default='off'):LABEL,
+    vol.Optional('tilted_state',default='on'):LABEL,
+    vol.Optional('open_state'):LABEL,
+}),validate_home_status_agent)
+CO2_PROPOSAL=vol.Schema({
+    vol.Required('sensor'):vol.All(cv.entity_id,vol.Match(r'^sensor\.')),
+    vol.Required('timer'):vol.All(cv.entity_id,vol.Match(r'^timer\.')),
+    vol.Required('label'):LABEL,
+    vol.Required('threshold_ppm'):vol.All(int,vol.Range(min=1,max=100000)),
+    vol.Optional('hold_seconds',default=900):vol.All(int,vol.Range(min=1,max=86400)),
+    vol.Optional('max_age_seconds',default=300):vol.All(int,vol.Range(min=5,max=86400)),
+    vol.Optional('duration_seconds',default=600):vol.All(int,vol.Range(min=1,max=3600)),
+    vol.Optional('snooze_seconds',default=600):vol.All(int,vol.Range(min=1,max=3600)),
+    vol.Optional('shadow_study'):CO2_SHADOW,
+})
 DISPLAY=vol.Schema({vol.Optional('locale',default='en'):vol.In(['en','de','pl']),vol.Optional('config'):validate_config,vol.Optional('weather'):cv.entity_id,vol.Optional('status',default=[]):vol.All([vol.Schema({vol.Required('entity'):cv.entity_id,vol.Required('label'):LABEL})],vol.Length(max=64)),vol.Optional('mode_entity'):cv.entity_id,vol.Optional('page_entity'):cv.entity_id})
 ENDPOINT=vol.Schema({vol.Required('id'):vol.Match(r'^[a-z][a-z0-9_-]{0,39}$'),vol.Required('name'):LABEL,
     vol.Optional('semantic_version'):vol.In([1]),vol.Optional('metadata_source'):vol.Schema({'component':LABEL,'revision':vol.All(str,vol.Length(max=160))}),
     vol.Optional('hifisync',default=False):cv.boolean,vol.Optional('timers'):validate_timers,vol.Optional('radar'):validate_radar,vol.Optional('display'):DISPLAY,vol.Optional('studio'):validate_sources,vol.Optional('photo_albums'):PHOTO_ALBUMS,
+    vol.Optional('co2_proposal'):CO2_PROPOSAL,
     vol.Required('dashboard'):vol.All(str,vol.Match(r'^/(?!/|auth/|api/)[A-Za-z0-9_/-]+$')),
     vol.Optional('temperature',default=[]):vol.All([SOURCE],vol.Length(max=64)),
     vol.Optional('air',default=[]):vol.All([SOURCE],vol.Length(max=64)),
@@ -68,6 +193,8 @@ async def async_setup_entry(hass,entry):
         if radar:=failed.get('radar'):radar.close()
         if cancel:=failed.get('radar_cancel'):cancel()
         if close:=failed.get('assistant_refresh_close'):await close()
+        if close:=failed.get('co2_close'):close()
+        if shadow:=failed.get('co2_shadow'):await shadow.async_close()
         for cancel in failed.get('subscriptions',[]):cancel()
         hass.data.pop(DOMAIN,None)
         frontend.async_remove_panel(hass,DOMAIN,warn_if_unknown=False)
@@ -89,6 +216,8 @@ async def async_unload_entry(hass,entry):
     if radar:=state.get('radar'):radar.close()
     if cancel:=state.get('radar_cancel'):cancel()
     if controls:=state.get('controls'):controls.closed=True
+    if close:=state.get('co2_close'):close()
+    if shadow:=state.get('co2_shadow'):await shadow.async_close()
     if close:=state.get('timers_close'):await close()
     if close:=state.get('assistant_refresh_close'):await close()
     hass.data.pop(DOMAIN)
@@ -142,6 +271,23 @@ async def _async_setup_bridge(hass,settings,source,entry_id=None):
         await setup_timers(hass,grant,register_command)
     except Exception:
         logging.getLogger(__name__).exception('Shared timers unavailable; existing bridge remains active')
+    co2_endpoints=[endpoint for endpoint in endpoints.values() if 'co2_proposal' in endpoint]
+    if co2_endpoints:
+        try:
+            if len(co2_endpoints)!=1:raise ValueError('Configure exactly one endpoint for the CO₂ pilot')
+            co2_endpoint=co2_endpoints[0]
+            await register_static_paths(hass,[StaticPathConfig('/domosenso_frame/co2-proposal-card.js',str(Path(__file__).with_name('co2-proposal-card.js')),False)])
+            if 'shadow_study' in co2_endpoint['co2_proposal']:
+                from .co2_shadow_ha import setup as setup_co2_shadow
+                await setup_co2_shadow(hass,co2_endpoint,grant,register_command)
+                if co2_endpoint['co2_proposal']['shadow_study'].get('home_status'):
+                    await register_static_paths(hass,[StaticPathConfig('/domosenso_frame/home-status-card.js',str(Path(__file__).with_name('home-status-card.js')),False)])
+            else:
+                co2_proposal.setup(hass,register_command)
+        except Exception:
+            if close:=hass.data[DOMAIN].pop('co2_close',None):close()
+            if shadow:=hass.data[DOMAIN].pop('co2_shadow',None):await shadow.async_close()
+            logging.getLogger(__name__).exception('CO₂ proposals unavailable; existing bridge remains active')
     try:
         await setup_controls(hass,grant,register_command)
     except Exception:
@@ -184,11 +330,14 @@ def grant(hass,connection):
 @callback
 def profile(hass,connection,msg):
     state=hass.data[DOMAIN]
+    shadow=state.get('co2_shadow')
     connection.send_result(msg['id'],{'protocol':1,**({'assistantVersion':1} if state.get('assistant_ready') else {}),**({'controlsVersion':1} if state.get('controls') else {}),'installationId':state['saved']['installationId'],'name':hass.config.location_name,'timezone':hass.config.time_zone,'demo':state['settings']['demo'],
       'endpoints':[{'id':e['id'],'name':e['name'],'dashboard':e['dashboard'],'rooms':[s['label'] for s in e['temperature']],
        **({'assistantMetadataVersions':[2]} if state.get('assistant_metadata_read_enabled') and state.get('assistant_metadata_legacy_enabled') and e['id'] in state.get('assistant_metadata_verified_endpoints', ()) else {}),
        **({'assistantActionMetadataVersions':[2]} if projection_enabled(state, e['id']) else {}),
        **({'capabilitiesVersion':1} if state.get('studio_ready') else {}),**photo_albums_api.profile_fields(hass,e),
+       **({'co2ShadowVersion':1} if shadow is not None and shadow.endpoint is e else {}),
+       **(shadow.home_status.capabilities() if shadow is not None and shadow.endpoint is e and shadow.home_status else {}),
        **({'hifisyncStudioVersion':1} if state.get('studio_ready') and 'display' in e and e['id'] not in state['studio_library'].saved.get('migrationErrors',{}) else {}),
        **({'hifisyncVersion':1,'hifisyncDrawingsVersion':1} if state.get('studio_ready') and e.get('hifisync') and 'display' in e and e['id'] not in state['studio_library'].saved.get('migrationErrors',{}) else {}),'semanticVersion':e.get('semantic_version',0),'displayVersion':1 if 'display' in e else 0,'studioVersion':2 if state.get('studio_ready') and 'display' in e and e['id'] not in state['studio_library'].saved.get('migrationErrors',{}) else 0,
        'topics':[t for t,key in [('temperature','temperature'),('air','air'),('calendar','calendars')] if e[key]]} for e in state['endpoints'].values()]})
