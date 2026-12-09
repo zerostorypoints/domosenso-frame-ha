@@ -1,6 +1,6 @@
 # Changes
 
-## 0.7.0 — pending release
+## 0.8.0 — pending release
 
 - Add the music bar: a YAML `bars:` key under `domosenso_frame` that drives a separate ESPHome
   bar display (1920x480) for a HiFiSync-mapped media player. HA pushes a static model and live
@@ -18,7 +18,25 @@
   entity registry; HiFiSync rasters are not used in this version; the bar's ESPHome firmware
   ships separately in the domosenso `music-bar` component.
 
-## 0.6.0 — pending release
+## 0.7.0
+
+- Add Home Status for paired frames: a silent CO₂ shadow study with calendar and window evidence,
+  ventilation feedback and insights, and a paired local agent that runs each check with and without
+  the Home Profile over a native transport. Add school departure reminders from the calendar, hourly
+  weather and dated transit (`scripts/school-gtfs.py`), a daily plant audit from Recorder history and
+  the floor plan, plant trials, and non-actuating lighting advice. All are opt-in under
+  `co2_proposal.shadow_study`.
+- School departures offer every heavy-rain alternative a route declares (bus or umbrella walk),
+  whatever the travel mode. The new per-route `heavy_rain` (`bus`, `walk_umbrella` or `none`) keeps
+  one. Previously only bike routes got the bus and only scooter routes the umbrella walk.
+- Reassess an unchanged Home Status agent job every 30 minutes instead of every 5, and add
+  `agent_interval_minutes` (5–240) to `shadow_study`. Window, CO₂ and routine changes still start a
+  job at once. Each job runs the paired Frame's local Qwen twice, so a 5-minute interval kept it in
+  memory most of the time.
+- Open the optional DomoSenso Home Profile editor in Frame Studio. Compatible paired Home Status
+  clients can use scoped context and submit evidence-backed ventilation suggestions for review.
+
+## 0.6.0
 
 - Add opt-in photo album management for paired frames through `domosenso_photos` 0.2.0 or newer:
   list, add (with optional password), remove and re-sync albums, and save Ramka's album choice.

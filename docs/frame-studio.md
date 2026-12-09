@@ -123,3 +123,34 @@ Discovery currently returns at most 256 candidates per role (component-marked fi
 `device_class`; entity-name guesses and automatic custom-sensor conversion are deliberately absent.
 New custom assessment scores require advanced explicit configuration. The source editor currently
 uses English; frame content remains English, German or Polish.
+
+## Optional Home Profile
+
+Open **Set up Home Profile** under **Get started**, or use the **Home Profile**
+tab to edit household routines, preview Home Status context and review
+observations. Both entry points open the same administrator editor as the
+DomoSenso Home Profile panel in Home Assistant. If the editor is unavailable,
+add the optional component in DomoSenso onboarding and set it up in Home
+Assistant before checking again. The profile belongs to the Home Assistant
+installation and can be edited without a paired Frame or a local model.
+
+## Agent mode
+
+Open **Agent mode** in the administrator panel to review recent CO₂ checks on an
+opted-in frame. Each row shows the Home Assistant time, CO₂ level, time to a
+scheduled return, outdoor weather, trigger, window and screen state, and the
+two model decisions alongside the threshold rule. The rule suggests airing
+when the window is closed and CO₂ reaches the configured threshold. Older
+rows can derive the rule from recorded facts. Weather requires an observed
+outdoor reading from the assessment, so older rows can show **No data**.
+A missing or rejected model result appears as **No valid decision**.
+
+The pre-return study summarizes complete checks from the bounded report in the
+45 minutes up to each scheduled return. It counts weather coverage, suggestions
+below the threshold, rule suggestions deferred or skipped by the agent, and
+matching suggestions or holds. Each agent variant is summarized separately.
+The counts describe decisions at each recorded check. Use date and time in the
+table to inspect a specific return or compare checks with later measurements.
+The pre-return filter limits the table to checks with a recorded countdown.
+The history refreshes every 15 seconds while the tab and browser page are
+visible. The table displays up to 50 recent records in the selected view.
