@@ -1,6 +1,27 @@
 # Changes
 
-## 0.7.0 — pending release
+## 0.8.0 — pending release
+
+- Add the music bar: a YAML `bars:` key under `domosenso_frame` that drives a separate ESPHome
+  bar display (1920x480) for a HiFiSync-mapped media player. HA pushes a static model and live
+  values to the node and turns the bar's play, next, previous and volume input into
+  `media_player` calls.
+- Add `sensor.<bar id>_listeners`, the number of people near the listening position, computed
+  from up to three LD2450 radar targets. With a `pose` and a HiFiSync room that has a
+  `listening` placement, the count is limited to the zone around that position and the sensor also
+  reports `in_spot` and the people's room coordinates.
+- The bar screen stays on while the player buffers between tracks; failed ESPHome calls to a
+  disconnected bar are logged at debug, not as Home Assistant errors.
+- Limit bar volume with a ceiling and a per-gesture change limit; switch the bar screen on, dim or
+  off from the player state and the listeners count.
+- Bar readings show numbers rounded: the reading's `precision`, else the entity's display
+  precision in Home Assistant, else at most two decimals. A `readings:` entry can be
+  `{entity, label, precision}` to name the value on the screen instead of the entity's name.
+- Known limits: the listeners entity is written to the state machine only and is not in the
+  entity registry; HiFiSync rasters are not used in this version; the bar's ESPHome firmware
+  ships separately in the domosenso `music-bar` component.
+
+## 0.7.0
 
 - Add Home Status for paired frames: a silent CO₂ shadow study with calendar and window evidence,
   ventilation feedback and insights, and a paired local agent that runs each check with and without

@@ -1,0 +1,12 @@
+{"stale": false, "validUntil": "2099-01-01T00:00:00+00:00", "snapshot": {"version": 1, "revision": "demo-1",
+ "system": {"id": "demo-system", "name": "Demo Hi-Fi", "components": [
+  {"id": "speakers", "label": "Floorstanders", "role": "speaker", "quantity": 2},
+  {"id": "amp", "label": "Integrated Amp", "role": "amplifier", "quantity": 1},
+  {"id": "streamer", "label": "Network Streamer", "role": "source", "quantity": 1},
+  {"id": "sub", "label": "Subwoofer", "role": "subwoofer", "quantity": 1}],
+  "rack": [["streamer", "amp"], ["sub"]]},
+ "room": {"name": "Living Room", "widthM": 4.6, "lengthM": 6.2, "heightM": 2.6, "placements": [
+  {"role": "subwoofer", "xM": 0.4, "yM": 0.3, "rotationDeg": null},
+  {"role": "right", "xM": 3.4, "yM": 0.5, "rotationDeg": 15},
+  {"role": "left", "xM": 1.2, "yM": 0.5, "rotationDeg": -15},
+  {"role": "listening", "xM": 2.3, "yM": 5.3, "rotationDeg": null}]}}}
