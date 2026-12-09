@@ -42,16 +42,25 @@ def number(value):
     else:return None
     return result if math.isfinite(result) else None
 
+def registry_precision(options):
+    """An entity's display precision from its registry options: the user's, else the integration's suggestion."""
+    sensor=(options or {}).get('sensor') or {}
+    for key in ('display_precision','suggested_display_precision'):
+        value=sensor.get(key)
+        if type(value) is int and 0<=value<=6:return value
+    return None
+
 def watched(config):
     entities={config['player'],*(config.get(k) for k in ('quality','source')),*config.get('details',[])}
-    entities.update(e for ids in config.get('readings',{}).values() for e in ids)
+    entities.update(e['entity'] if isinstance(e,dict) else e for ids in config.get('readings',{}).values() for e in ids)
     if 'listeners' in config:entities.add(listeners_entity(config))
     entities.discard(None)
     return entities
 
 class BarRuntime:
-    def __init__(self,config,call_service,states,later,clock,provider,now,language='en'):
+    def __init__(self,config,call_service,states,later,clock,provider,now,language='en',precision=None):
         self.config,self.call_service,self.states,self.later,self.clock,self.provider,self.now=config,call_service,states,later,clock,provider,now
+        self.precision=precision  # entity -> display precision from the entity registry, or None
         self.lang=config.get('lang') or (language if language in LANGS else 'en')
         self.watched=watched(config);self.node=config['node'].replace('-','_')
         self.closed=False;self.periodic=self.pending=self.wake_timer=None
@@ -89,7 +98,7 @@ class BarRuntime:
         return encode(build_model(self.config,self.projection(),self.lang))
 
     def values(self):
-        values=build_values(self.config,self.states,self.listeners(),self.last_played)
+        values=build_values(self.config,self.states,self.listeners(),self.last_played,self.precision)
         self.last_played=update_last_played(self.last_played,values['player'])
         values['last_played']=self.last_played
         return encode(values)

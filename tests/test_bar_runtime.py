@@ -354,3 +354,38 @@ def test_call_logged_passes_the_call_through():
     asyncio.run(runtime.call_logged(Services(), 'media_player', 'volume_set', {'a': 1}))
     # blocking, so a failure (a disconnected node) raises here and is logged at debug, not by HA as an error
     assert seen == [('media_player', 'volume_set', {'a': 1}, True)]
+
+
+def test_config_accepts_a_reading_with_label_and_precision():
+    bar = bar_config.validate({**BAR, 'readings': {'hegel-h400': [
+        'sensor.hegel_listening_today', {'entity': 'sensor.hegel_mains_power', 'label': 'Pobór mocy', 'precision': 0}]}})
+    assert bar['readings'] == {'hegel-h400': [
+        'sensor.hegel_listening_today', {'entity': 'sensor.hegel_mains_power', 'label': 'Pobór mocy', 'precision': 0}]}
+    assert {'sensor.hegel_listening_today', 'sensor.hegel_mains_power'} <= runtime.watched(bar)
+
+
+def test_config_refuses_a_bad_reading_entry():
+    import pytest
+    for entry in ({'label': 'x'}, {'entity': 'sensor.a', 'extra': 1}, {'entity': 'sensor.a', 'precision': 7},
+                  {'entity': 'sensor.a', 'precision': True}, {'entity': 'sensor.a', 'label': ''},
+                  {'entity': 'sensor.a', 'label': 'x' * 41}):
+        with pytest.raises(ValueError):
+            bar_config.validate({**BAR, 'readings': {'amp': [entry]}})
+
+
+def test_values_use_the_display_precision_the_runtime_is_given():
+    calls = []
+    entities = {'sensor.power': SimpleNamespace(state='94.36', attributes={'unit_of_measurement': 'W'})}
+    rt = BarRuntime(bar_config.validate({**BAR, 'readings': {'amp': ['sensor.power']}}),
+                    call_service=lambda d, s, data: calls.append(data), states=SimpleNamespace(get=entities.get),
+                    later=lambda *a: None, clock=lambda: 0.0, provider=None, now=lambda: NOW,
+                    precision=lambda e: 0 if e == 'sensor.power' else None)
+    assert json.loads(rt.values())['readings']['amp'][0]['value'] == '94 W'
+
+
+def test_registry_precision_prefers_the_user_setting_over_the_suggestion():
+    assert runtime.registry_precision({'sensor': {'display_precision': 1, 'suggested_display_precision': 3}}) == 1
+    assert runtime.registry_precision({'sensor': {'suggested_display_precision': 2}}) == 2
+    assert runtime.registry_precision({'sensor': {'display_precision': None, 'suggested_display_precision': 0}}) == 0
+    assert runtime.registry_precision({}) is None and runtime.registry_precision(None) is None
+    assert runtime.registry_precision({'sensor': {'display_precision': 'x'}}) is None

@@ -14,6 +14,9 @@
   disconnected bar are logged at debug, not as Home Assistant errors.
 - Limit bar volume with a ceiling and a per-gesture change limit; switch the bar screen on, dim or
   off from the player state and the listeners count.
+- Bar readings show numbers rounded: the reading's `precision`, else the entity's display
+  precision in Home Assistant, else at most two decimals. A `readings:` entry can be
+  `{entity, label, precision}` to name the value on the screen instead of the entity's name.
 - Known limits: the listeners entity is written to the state machine only and is not in the
   entity registry; HiFiSync rasters are not used in this version; the bar's ESPHome firmware
   ships separately in the domosenso `music-bar` component.

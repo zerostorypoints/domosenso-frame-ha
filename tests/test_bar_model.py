@@ -170,3 +170,36 @@ def test_right_half_strings_follow_the_ramka():
     assert (s['role_speaker_pair'], s['plan'], s['of'], s['listeners_count']) == (
         'Para kolumn', 'Rzut z góry', 'z', 'Na kanapie: {count}')
     assert bar_model.build_model(CONFIG, projection(), 'de', None)['strings']['front_wall'] == 'Zur Vorderwand'
+
+
+def test_reading_rounds_a_long_number_to_two_decimals():
+    s = {'sensor.listening': st('6.17759272449546', unit_of_measurement='h', friendly_name='Listening today')}
+    assert bar_model.build_values({**CONFIG, 'readings': {'amp': ['sensor.listening']}}, {**states(), **s}, None, None)[
+        'readings']['amp'][0]['value'] == '6.18 h'
+
+
+def test_reading_keeps_whole_numbers_and_text():
+    s = {'sensor.tracks': st('117'), 'sensor.codec': st('FLAC'), 'sensor.power': st('94.30', unit_of_measurement='W')}
+    cfg = {**CONFIG, 'readings': {'amp': ['sensor.tracks', 'sensor.codec', 'sensor.power']}}
+    values = [r['value'] for r in bar_model.build_values(cfg, {**states(), **s}, None, None)['readings']['amp']]
+    assert values == ['117', 'FLAC', '94.3 W']
+
+
+def test_reading_uses_the_entity_display_precision():
+    s = {'sensor.listening': st('6.17759272449546', unit_of_measurement='h')}
+    cfg = {**CONFIG, 'readings': {'amp': ['sensor.listening']}}
+    v = bar_model.build_values(cfg, {**states(), **s}, None, None, precision=lambda e: 1 if e == 'sensor.listening' else None)
+    assert v['readings']['amp'][0]['value'] == '6.2 h'
+
+
+def test_reading_label_and_precision_from_the_bar_config_win():
+    s = {'sensor.power': st('94.36', unit_of_measurement='W', friendly_name='Hegel zasilanie Power')}
+    cfg = {**CONFIG, 'readings': {'amp': [{'entity': 'sensor.power', 'label': 'Pobór mocy', 'precision': 0}]}}
+    v = bar_model.build_values(cfg, {**states(), **s}, None, None, precision=lambda e: 2)
+    assert v['readings']['amp'] == [{'label': 'Pobór mocy', 'value': '94 W', 'state': 'ok'}]
+
+
+def test_unavailable_reading_keeps_its_configured_label():
+    cfg = {**CONFIG, 'readings': {'amp': [{'entity': 'sensor.gone', 'label': 'Pobór mocy'}]}}
+    v = bar_model.build_values(cfg, states(), None, None)
+    assert v['readings']['amp'] == [{'label': 'Pobór mocy', 'value': None, 'state': 'unavailable'}]

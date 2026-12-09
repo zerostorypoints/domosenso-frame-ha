@@ -14,6 +14,7 @@ from homeassistant.components import frontend, websocket_api
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.core import callback
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
 from homeassistant.auth.permissions.const import POLICY_READ
 from homeassistant.util import dt as dt_util
@@ -34,7 +35,7 @@ from . import co2_proposal, photo_albums_api
 from .onboarding import endpoint_with_options
 from .timers import validate_mapping as validate_timers
 from .bar_config import validate_all as validate_bars
-from .bar_runtime import BarRuntime, call_logged, watched as bar_watched
+from .bar_runtime import BarRuntime, call_logged, registry_precision, watched as bar_watched
 from .sensor import Listeners, entity_id as listeners_entity, watched as listeners_watched
 
 DOMAIN='domosenso_frame'
@@ -355,7 +356,10 @@ def _start_bars(hass,state,bars,later):
     def provider(player):
         read=hass.data.get('hifisync',{}).get('studio_snapshot_v1')
         return read(player) if read else None
-    runtimes=[BarRuntime(b,call_service,hass.states,later,monotonic_time.monotonic,provider,dt_util.utcnow,hass.config.language) for b in bars]
+    def precision(entity):
+        entry=er.async_get(hass).async_get(entity)
+        return registry_precision(entry.options if entry else None)
+    runtimes=[BarRuntime(b,call_service,hass.states,later,monotonic_time.monotonic,provider,dt_util.utcnow,hass.config.language,precision) for b in bars]
     watching=set().union(*(bar_watched(b) for b in bars))
     @callback
     def state_changed(event):

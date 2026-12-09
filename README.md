@@ -7,7 +7,7 @@ arrange screens in Frame Studio and approve Android tablets using a six-digit co
 Works with DomoSenso installations and vanilla Home Assistant. The Android/AI app
 is maintained separately; this repository contains no app binaries or AI models.
 
-**Version 0.7.0 is a pending alpha/pilot release. Requires Home Assistant 2026.9.2 or newer.**
+**Version 0.8.0 is a pending alpha/pilot release. Requires Home Assistant 2026.9.2 or newer.**
 
 This development branch adds component-backed assistant answers and an explicit source-selection
 panel. The published HACS release remains unchanged until this branch is reviewed and released.
@@ -258,7 +258,9 @@ domosenso_frame:
       readings:
         amp:
           - sensor.amp_temperature
-          - sensor.amp_power
+          - entity: sensor.amp_power
+            label: Power
+            precision: 0
       listeners:
         targets:
           - x: sensor.radar_target_1_x
@@ -284,7 +286,7 @@ is rejected when the configuration loads. `id` values must be unique.
 | `player` | required | `media_player.*` entity the bar shows and controls. A HiFiSync-mapped player also supplies the system and room drawing. |
 | `quality`, `source` | none | `sensor.*` entities shown as the stream quality and source. |
 | `details` | none | Up to 16 `sensor.*` entities sent as extra readings of the current track. Unavailable ones are left out. |
-| `readings` | none | Up to 32 components, each a list of up to 16 `sensor.*` entities, sent per component. Component names are lowercase letters, digits, `_` and `-`. |
+| `readings` | none | Up to 32 components, each a list of up to 16 readings, sent per component. Component names are lowercase letters, digits, `_` and `-`. A reading is a `sensor.*` entity id, or `entity` with an optional `label` (1–40 characters, instead of the entity's name) and `precision` (0–6 decimals). Without `precision` the entity's display precision from Home Assistant applies; without one, a number shows at most two decimals. |
 | `listeners` | none | Radar based people counting, see below. Without it the bar has no listeners and the screen never dims for presence. |
 | `volume.ceiling` | 60 | Highest volume (0-100) the bar can raise to. |
 | `volume.max_gesture` | 10 | Largest change (1-100) one gesture can make, up or down. |

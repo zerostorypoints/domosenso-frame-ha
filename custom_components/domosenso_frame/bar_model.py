@@ -1,4 +1,5 @@
 """Music bar payloads: the static model (system, room, strings) and the live values. Pure Python."""
+import math
 import json
 import logging
 from .bar_strings import strings
@@ -66,13 +67,27 @@ def _text(states,entity):
     s=_state(states,entity) if entity else None
     return None if s is None or s.state in UNKNOWN else s.state
 
-def _reading(states,entity):
+def _number(state,precision):
+    """A numeric state for the screen: `precision` decimals when known, else at most two, trailing zeros dropped."""
+    try:x=float(state)
+    except (TypeError,ValueError):return state
+    if not math.isfinite(x):return state
+    if precision is not None:return f'{x:.{precision}f}'
+    if x.is_integer() and '.' not in state and 'e' not in state.lower():return state
+    return f'{x:.2f}'.rstrip('0').rstrip('.')
+
+def _reading(states,entry,precision=None):
+    """`entry` is an entity id or {entity, label?, precision?} from the bar's `readings:`."""
+    if isinstance(entry,dict):
+        entity,label,digits=entry['entity'],entry.get('label'),entry.get('precision')
+    else:entity,label,digits=entry,None,None
+    if digits is None and precision is not None:digits=precision(entity)
     s=_state(states,entity)
     if s is None or s.state in UNKNOWN:
-        return {'label':entity,'value':None,'state':'unavailable'}
+        return {'label':label or entity,'value':None,'state':'unavailable'}
     attrs=s.attributes or {}
     unit=attrs.get('unit_of_measurement')
-    return {'label':attrs.get('friendly_name',entity),'value':s.state+(' '+unit if unit else ''),'state':'ok'}
+    return {'label':label or attrs.get('friendly_name',entity),'value':_number(s.state,digits)+(' '+unit if unit else ''),'state':'ok'}
 
 def update_last_played(previous,player):
     """Memory for build_values: the last track seen while playing."""
@@ -80,7 +95,8 @@ def update_last_played(previous,player):
         return {k:player.get(k) for k in ('title','artist','album','cover')}
     return previous
 
-def build_values(config,states,listeners,last_played):
+def build_values(config,states,listeners,last_played,precision=None):
+    """`precision(entity)` gives an entity's display precision from Home Assistant, or None."""
     s=_state(states,config['player'])
     attrs=(s.attributes or {}) if s is not None else {}
     state=s.state if s is not None else 'unavailable'
@@ -91,10 +107,10 @@ def build_values(config,states,listeners,last_played):
             'duration':attrs.get('media_duration'),'updated':attrs.get('media_position_updated_at'),
             'volume':round(volume*100) if isinstance(volume,(int,float)) else None,
             'quality':_text(states,config.get('quality')),'source':_text(states,config.get('source')),
-            'details':[r for r in (_reading(states,e) for e in config.get('details',[])) if r['state']=='ok']}
+            'details':[r for r in (_reading(states,e,precision) for e in config.get('details',[])) if r['state']=='ok']}
     for key in ('title','artist','album','service','cover','position','duration','updated'):
         if player[key] in ('',None):player[key]=None
     if hasattr(player['updated'],'isoformat'):
         player['updated']=player['updated'].isoformat()
-    readings={k:[_reading(states,e) for e in ids] for k,ids in config.get('readings',{}).items()}
+    readings={k:[_reading(states,e,precision) for e in ids] for k,ids in config.get('readings',{}).items()}
     return {'player':player,'readings':readings,'listeners':listeners,'last_played':last_played}
