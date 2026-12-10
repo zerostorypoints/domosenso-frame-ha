@@ -90,7 +90,7 @@ class BarRuntime:
     def projection(self):
         try:
             value=self.provider(self.config['player']) if self.provider else None
-            return sanitize(value,self.now()) if value is not None else None
+            return sanitize(value,self.now(),drawing_urls=True) if value is not None else None
         except Exception:
             return None
 

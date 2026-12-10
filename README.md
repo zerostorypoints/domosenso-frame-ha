@@ -331,7 +331,7 @@ Home Assistant calls these ESPHome actions on the node, as `esphome.<node>_bar_s
 
 | Action | Variable | Content |
 | --- | --- | --- |
-| `bar_set_model` | `model` (JSON string) | Static content: language, texts, system components and room placements. Sent on `hello` and when it changes. |
+| `bar_set_model` | `model` (JSON string) | Static content: language, texts, system components and room placements. Sent on `hello` and when it changes. A component with a HiFiSync drawing carries `drawing`: the HiFiSync SVG's HTTPS address with `?r=<drawingRevision>`, so a changed drawing gets a new address; the bar fetches it from HiFiSync itself. |
 | `bar_set_values` | `values` (JSON string) | Live content: player, readings, listeners and the last played track. |
 | `bar_set_settings` | `settings` (JSON string) | Volume, screen and dwell settings from the YAML above. Sent on `hello`. |
 | `bar_set_screen` | `mode` | `on`, `dim` or `off`. |
@@ -350,8 +350,8 @@ is not a configured `id` are ignored.
 
 ### Limits
 
-- The protocol caps the model at 32768 bytes; the bar refuses a larger one and keeps the previous one. HA cuts a larger model in this order: component labels, components
-  from the end, the room, the system. HA logs one warning naming what was dropped.
+- The protocol caps the model at 32768 bytes; the bar refuses a larger one and keeps the previous one. HA cuts a larger model in this order: component labels, component
+  drawings, components from the end, the room, the system. HA logs one warning naming what was dropped.
 - HA sends `bar_set_values` at most twice per second; a change inside that window is sent once, with
   the latest state, when it ends. Unchanged values are not resent.
 - The bar sends `volume` at most 5 times per second, with a trailing final value.

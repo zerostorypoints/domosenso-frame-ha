@@ -1,6 +1,7 @@
 """Defensive projection of the optional local HiFiSync provider."""
 import copy
 import math
+import re
 from datetime import datetime
 from uuid import UUID
 
@@ -162,7 +163,23 @@ def sanitize_drawing(value):
     except (KeyError, TypeError, ValueError, OverflowError):
         return None
 
-def sanitize(value, now, drawings=False, *, room_identity=False):
+DRAWING_PATH = '/api/component-drawing/v1/'
+_REVISION = re.compile(r'[0-9a-f]{16}')
+_ORIGIN = re.compile(r'https://[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?')
+
+
+def sanitize_drawing_url(item):
+    """HiFiSync's public SVG of this element and its revision, or {} unless both are well formed."""
+    url, revision = item.get('drawingUrl'), item.get('drawingRevision')
+    if not isinstance(url, str) or not isinstance(revision, str) or len(url) > 400 or not _REVISION.fullmatch(revision):
+        return {}
+    origin, sep, rest = url.partition(DRAWING_PATH)
+    if not sep or rest != item['id'] or not _ORIGIN.fullmatch(origin):
+        return {}
+    return {'drawingUrl': url, 'drawingRevision': revision}
+
+
+def sanitize(value, now, drawings=False, *, room_identity=False, drawing_urls=False):
     """Accept only a bounded, unexpired v1 presentation payload; never pass extras."""
     try:
         if not isinstance(value, dict) or type(value['stale']) is not bool:
@@ -197,6 +214,8 @@ def sanitize(value, now, drawings=False, *, room_identity=False):
             if drawings:
                 drawing = sanitize_drawing(item.get('drawing'))
                 if drawing is not None: clean['drawing'] = drawing
+            if drawing_urls:
+                clean.update(sanitize_drawing_url(item))
             out.append(clean)
         if any(not isinstance(row, list) or len(row) > 32 for row in rack):
             return None

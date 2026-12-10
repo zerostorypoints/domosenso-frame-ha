@@ -389,3 +389,21 @@ def test_registry_precision_prefers_the_user_setting_over_the_suggestion():
     assert runtime.registry_precision({'sensor': {'display_precision': None, 'suggested_display_precision': 0}}) == 0
     assert runtime.registry_precision({}) is None and runtime.registry_precision(None) is None
     assert runtime.registry_precision({'sensor': {'display_precision': 'x'}}) is None
+
+
+def test_model_carries_hifisync_drawing_and_resends_when_its_revision_changes():
+    rig = Rig()
+    rig.player('idle')
+    def payload(revision):
+        p = rig.room_payload()
+        p['snapshot']['system']['components'] = [{
+            'id': 'amp', 'label': 'Amp', 'role': 'amplifier', 'quantity': 1,
+            'drawingUrl': 'https://hifisync.com/api/component-drawing/v1/amp', 'drawingRevision': revision}]
+        return p
+    rig.provider_result = payload('0123456789abcdef')
+    rig.advance(runtime.PERIOD)
+    rig.provider_result = payload('fedcba9876543210')
+    rig.advance(runtime.PERIOD)
+    drawings = [json.loads(m[1]['model'])['system']['components'][0]['drawing'] for m in rig.services('set_model')]
+    assert drawings == ['https://hifisync.com/api/component-drawing/v1/amp?r=0123456789abcdef',
+                        'https://hifisync.com/api/component-drawing/v1/amp?r=fedcba9876543210']

@@ -1,5 +1,13 @@
 # Changes
 
+## 0.9.0 — pending release
+
+- The music bar model gives each component with a HiFiSync drawing a `drawing` address: the
+  `drawingUrl` from the HiFiSync integration with `?r=<drawingRevision>`. The address is passed
+  only when it is HTTPS, names that component under `/api/component-drawing/v1/` and comes with a
+  16-character hex revision. The bar (music-bar 0.2.0) fetches and draws the SVG itself; Home
+  Assistant downloads nothing. An oversized model drops the drawings after the labels.
+
 ## 0.8.0 — pending release
 
 - Add the music bar: a YAML `bars:` key under `domosenso_frame` that drives a separate ESPHome
