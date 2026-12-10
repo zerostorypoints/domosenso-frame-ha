@@ -50,7 +50,7 @@ def test_model_orders_system_like_ramka():
     assert [c['key'] for c in comps] == ['streamer:0', 'amp:0', 'sub:0', 'speakers:0', 'speakers:1']
     assert [(c['id'], c['index']) for c in comps[3:]] == [('speakers', 0), ('speakers', 1)]
     assert model['system']['name'] == 'Demo Hi-Fi'
-    assert model['system']['components'][0] == {'key': 'streamer:0', 'id': 'streamer', 'index': 0, 'label': 'Network Streamer', 'role': 'source', 'image': None}
+    assert model['system']['components'][0] == {'key': 'streamer:0', 'id': 'streamer', 'index': 0, 'label': 'Network Streamer', 'role': 'source', 'image': None, 'drawing': None}
     assert model['v'] == 1 and model['class'] == 'bar-1920x480' and model['lang'] == 'en'
     assert model['strings']['last_played'] == 'Last played'
 
@@ -203,3 +203,68 @@ def test_unavailable_reading_keeps_its_configured_label():
     cfg = {**CONFIG, 'readings': {'amp': [{'entity': 'sensor.gone', 'label': 'Pobór mocy'}]}}
     v = bar_model.build_values(cfg, states(), None, None)
     assert v['readings']['amp'] == [{'label': 'Pobór mocy', 'value': None, 'state': 'unavailable'}]
+
+
+DRAWING_URL = 'https://hifisync.com/api/component-drawing/v1/amp'
+REVISION = '0123456789abcdef'
+
+
+def _with_drawing(url=DRAWING_URL, revision=REVISION, cid='amp'):
+    raw = json.loads(json.dumps(RAW))
+    for c in raw['snapshot']['system']['components']:
+        if c['id'] == cid:
+            c['drawingUrl'], c['drawingRevision'] = url, revision
+    return raw
+
+
+def test_bar_drawing_is_the_hifisync_url_with_its_revision():
+    projection = bridge.sanitize(_with_drawing(), NOW, drawing_urls=True)
+    model = bar_model.build_model(CONFIG, projection, 'en', None)
+    by_id = {c['id']: c for c in model['system']['components']}
+    assert by_id['amp']['drawing'] == DRAWING_URL + '?r=' + REVISION
+    assert by_id['streamer']['drawing'] is None and by_id['speakers']['drawing'] is None
+
+
+def test_drawing_urls_pass_only_when_asked():
+    plain = bridge.sanitize(_with_drawing(), NOW)
+    assert all('drawingUrl' not in c for c in plain['snapshot']['system']['components'])
+
+
+def test_drawing_url_is_dropped_when_unsafe_or_not_this_element():
+    bad = [
+        ('http://hifisync.com/api/component-drawing/v1/amp', REVISION),  # not HTTPS
+        ('https://hifisync.com/api/component-drawing/v1/sub', REVISION),  # another element
+        ('https://hifisync.com/api/component-drawing/v1/amp ', REVISION),  # whitespace
+        ('https://hifisync.com/api/component-drawing/v1/amp?x=1', REVISION),
+        ('https://' + 'h' * 500 + '.com/api/component-drawing/v1/amp', REVISION),  # too long
+        (DRAWING_URL, '0123456789ABCDEF'),
+        (DRAWING_URL, '0123'),
+        (DRAWING_URL, None),
+        (None, REVISION),
+        (42, REVISION),
+    ]
+    for url, revision in bad:
+        projection = bridge.sanitize(_with_drawing(url, revision), NOW, drawing_urls=True)
+        assert projection is not None, (url, revision)
+        amp = next(c for c in projection['snapshot']['system']['components'] if c['id'] == 'amp')
+        assert 'drawingUrl' not in amp and 'drawingRevision' not in amp, (url, revision)
+
+
+def test_preview_origin_drawing_passes():
+    url = 'https://hifisync-abc1234-team.vercel.app/api/component-drawing/v1/amp'
+    projection = bridge.sanitize(_with_drawing(url), NOW, drawing_urls=True)
+    amp = next(c for c in projection['snapshot']['system']['components'] if c['id'] == 'amp')
+    assert amp['drawingUrl'] == url and amp['drawingRevision'] == REVISION
+
+
+def test_cut_drops_drawings_after_labels(caplog):
+    raw = _big_projection(components=64, quantity=4)
+    for c in raw['snapshot']['system']['components']:
+        c['drawingUrl'] = 'https://hifisync.com/api/component-drawing/v1/' + c['id']
+        c['drawingRevision'] = REVISION
+    with caplog.at_level(logging.WARNING):
+        model = bar_model.build_model(CONFIG, raw, 'en', None)
+    parts = model['system']['components']
+    assert bar_model.fits(bar_model.encode(model)) and len(parts) == 256
+    assert all(p['label'] is None and p['drawing'] is None for p in parts)
+    assert 'component drawings' in caplog.records[0].message
