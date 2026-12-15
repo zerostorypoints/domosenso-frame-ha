@@ -741,9 +741,14 @@ class Runtime:
         import math
         import uuid
         from .semantics import assess, UNITS
-        now=self.now(); facts=[]; evidence=[]; limitations=set(); evaluated=0
+        now = self.now()
+        candidates_by_source = []
         for subject in subjects:
-            eid=subject['fields']['measurement']['entity']; state=self.state_get(eid) if self.permitted(eid) else None
+            eid = subject['fields']['measurement']['entity']
+            if not self.permitted(eid):
+                continue
+            limitations = set()
+            state = self.state_get(eid)
             attrs=getattr(state,'attributes',{}) if state else {}; reported=getattr(state,'last_reported',None); unit=attrs.get('unit_of_measurement',''); value=None
             try:
                 n=float(state.state)
@@ -774,13 +779,22 @@ class Runtime:
                         assessment={'good':'good','fair':'raised','poor':'high'}[level['level']] if level else 'unknown'
             usable=status=='usable' and (not capability.endswith('air_assessment') or assessment!='unknown')
             if status=='usable' and not usable:status='unverified'
-            evaluated+=int(usable)
             fid=str(uuid.uuid5(uuid.UUID(subject['id']),subject['metric'])); evid=str(uuid.uuid5(uuid.UUID(fid),'evidence'))
             e={'id':evid,'sourceRef':str(uuid.uuid5(uuid.UUID(subject['id']),'measurement-source')),'observedAt':None,'reportedAt':reported.isoformat() if reported and reported.tzinfo else None,'freshnessBasis':'source_report' if freshness!='unknown' else 'unknown','maxAgeSeconds':self.max_age,'freshness':freshness}
             if assessment!='unknown':e['policy']={'id':'air-band','revision':1,'bounds':{f'level{i+1}':v for i,v in enumerate(policy_levels)},'direction':direction,'source':policy_source}
-            evidence.append(e)
             wire_unit = 'µg/m³' if subject['metric']=='pm2_5' and unit in ('µg/m3','μg/m3') else '%' if subject['metric']=='score' and unit=='/100' else unit
-            facts.append({'id':fid,'subjectId':subject['id'],'roomId':subject.get('roomId',subject['id']),'label':subject['label'],'metric':subject['metric'],'value':value if status=='usable' else None,'unit':wire_unit or None,'status':status,'assessment':assessment,'evidenceRefs':[evid]})
+            fact = {'id':fid,'subjectId':subject['id'],'roomId':subject.get('roomId',subject['id']),'label':subject['label'],'metric':subject['metric'],'value':value if status=='usable' else None,'unit':wire_unit or None,'status':status,'assessment':assessment,'evidenceRefs':[evid]}
+            candidates_by_source.append((eid, fact, e, limitations, usable))
+
+        # A later state lookup can invalidate an earlier selection. Include only
+        # still-authorized channels in the answer, its evidence and its totals.
+        facts, evidence, limitations, evaluated = [], [], set(), 0
+        for eid, fact, item, reasons, usable in candidates_by_source:
+            if self.permitted(eid):
+                facts.append(fact)
+                evidence.append(item)
+                limitations.update(reasons)
+                evaluated += int(usable)
         order=['good','raised','high']; selected=max((f['assessment'] for f in facts if f['assessment'] in order),key=order.index,default='unknown')
         return {'version':1,'capability':capability,'revision':1,'answerType':'air.v1','asOf':now.isoformat(),
                 'availability':'ready' if evaluated==len(facts) and facts else 'partial' if evaluated else 'unavailable',

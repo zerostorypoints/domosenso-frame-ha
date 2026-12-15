@@ -27,3 +27,38 @@ def test_dates_and_arguments_are_bounded():
         with pytest.raises(ValueError):
             module.calendar_window(args, today, tz)
     assert module.calendar_window({'date': '2026-11-06', 'nextOnly': True}, today, tz)[0].date() == date(2026, 11, 6)
+
+
+@pytest.mark.parametrize("stage", ["after_selection", "during_read", "later_read"])
+def test_revoked_air_source_leaves_no_fact_evidence_or_summary(stage):
+    from datetime import datetime, timezone
+
+    now = datetime(2026, 12, 15, tzinfo=timezone.utc)
+    dust, co2 = "sensor.desk_pm", "sensor.window_co2"
+    endpoint = {"id": "wall", "air": [
+        {"label": "Desk", "entity": dust, "metric": "pm2_5"},
+        {"label": "Window", "entity": co2, "metric": "co2"},
+    ]}
+    allowed = {dust, co2}
+
+    def state(entity):
+        assert entity in allowed
+        if (stage == "during_read" and entity == dust) or (stage == "later_read" and entity == co2):
+            allowed.discard(dust)
+        return types.SimpleNamespace(state="33" if entity == dust else "711", last_reported=now,
+                                     attributes={"unit_of_measurement": "µg/m³" if entity == dust else "ppm"})
+
+    engine = module.Runtime("0123456789abcdef0123456789abcdef", state, allowed.__contains__,
+                            lambda: now, verified_source=lambda _: True)
+    subjects = engine._air(endpoint)
+    assert len(subjects) == 2
+    if stage == "after_selection":
+        allowed.remove(dust)
+    answer = engine._air_answer(subjects, "climate-air.air_readings")
+    assert answer == engine.query(endpoint, "climate-air.air_readings", 1, "air.v1", {})
+    assert [row["value"] for row in answer["facts"]] == [711]
+    assert len(answer["evidence"]) == answer["coverage"]["eligible"] == 1
+    allowed.clear()
+    empty = engine._air_answer(subjects, "climate-air.air_readings")
+    assert empty["availability"] == "unavailable"
+    assert not empty["facts"] and not empty["evidence"] and not empty["limitations"]
