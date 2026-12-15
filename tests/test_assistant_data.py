@@ -214,3 +214,21 @@ def test_discovery_drops_removed_policy_and_stops_reading_its_sources(when):
     assert reads.count(desk) == (2 if when == "during_assessment" else 1)
     assert high not in reads
     assert first == engine.capabilities(endpoint, supported)
+
+
+def test_discovery_does_not_reauthorize_every_other_room_for_each_sample():
+    from datetime import datetime, timezone
+
+    now = datetime(2026, 12, 15, tzinfo=timezone.utc)
+    endpoint = {"id":"wall","air":[{"entity":f"sensor.room_{i}","label":str(i),"metric":"co2"}
+                                    for i in range(16)]}
+    checks = []
+
+    def permit(entity):
+        checks.append(entity)
+        return True
+
+    engine = module.Runtime("0123456789abcdef0123456789abcdef", lambda _:None, permit, lambda:now)
+    results = engine.capabilities(endpoint,[{"queryType":"air-query.v1","answerType":"air.v1"}])
+    assert len(results[0]["subjects"]) == len(endpoint["air"])
+    assert len(checks) <= 8 * len(endpoint["air"])

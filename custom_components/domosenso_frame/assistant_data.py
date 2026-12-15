@@ -776,16 +776,36 @@ class Runtime:
 
     def _air_samples(self, subjects, capability, original):
         """Collect request-local evidence. Discovery finalizes it after all adapters have read."""
+        import copy
         import math
         import uuid
         from .semantics import assess, UNITS
         now = self.now()
         candidates_by_source = []
 
+        # Rebuild the mapping on a configuration change, not on every state
+        # or helper read. Never cache a permission decision across reads.
+        snapshot, bindings = None, {}
+
         def mapped(subject):
+            nonlocal snapshot
             if original is None:
                 return True
-            return subject in self._air(self.effective_endpoint(original, capability))
+            if snapshot != original:
+                snapshot = copy.deepcopy(original)
+                bindings.clear()
+                for row in self._air(self.effective_endpoint(snapshot, capability)):
+                    key = (row["metric"], row["fields"]["measurement"]["entity"])
+                    bindings.setdefault(key, []).append(row)
+            entity = subject["fields"]["measurement"]["entity"]
+            if subject not in bindings.get((subject["metric"], entity), ()):
+                return False
+            if self.registry_id is None:
+                return True
+            return subject in authorized_subjects(
+                [subject], {entity}, self.permitted, self.state_get, self.installation_id, original["id"],
+                registry_id=self.registry_id, required_roles=("measurement",),
+            )
 
         for subject in subjects:
             eid = subject['fields']['measurement']['entity']
