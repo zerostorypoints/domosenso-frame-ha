@@ -119,3 +119,63 @@ def test_revoked_threshold_is_neither_read_nor_returned(stage):
     assert not any("policy" in item for item in answer["evidence"])
     assert answer["coverage"]["evaluated"] == 0
     assert "missing_policy" in answer["limitations"]
+
+
+@pytest.mark.parametrize("change", ["replace", "remove", "deny", "threshold", "conflict"])
+def test_air_final_dependencies_after_other_reads(change):
+    from datetime import datetime, timezone
+
+    now = datetime(2026, 12, 15, tzinfo=timezone.utc)
+    desk, window, light, high = "sensor.desk", "sensor.window", "light.lamp", "input_number.high"
+    allowed = {desk, window, light, high}
+    room = {"key":"desk", "kind":"room", "roomKey":"old", "roomLabel":"Old",
+            "label":"Desk", "fields":{"co2":{"entity":desk}}}
+    endpoint = {"id":"wall", "assistant":{"subjects":[room]},
+                "studio":{"lights":[{"entity":light, "label":"Lamp"}]}}
+    if change != "replace":
+        endpoint["assistant"]["subjects"].append(
+            {"key":"window","kind":"room","label":"Window","fields":{"co2":{"entity":window}}})
+    policies = [{"entity":eid, "metric":"co2", "unit":"ppm", "levels":[800,1200],
+                 "higher_is_better":False, "helpers":{"high":high} if eid == desk else {}}
+                for eid in (desk, window)]
+
+    def state(entity):
+        assert entity in allowed
+        if entity == light:
+            if change == "replace":
+                room.update(label="New", roomKey="new", roomLabel="New", fields={"co2":{"entity":window}})
+            elif change == "remove":
+                endpoint["assistant"]["subjects"] = [s for s in endpoint["assistant"]["subjects"] if s != room]
+            elif change == "deny":
+                allowed.discard(desk)
+            elif change == "threshold":
+                allowed.discard(high)
+        if change == "conflict" and entity == window:
+            allowed.discard(high)
+        value = "unavailable" if change in ("remove","deny") and entity == desk else "700"
+        return types.SimpleNamespace(state=value, last_reported=now, attributes={"unit_of_measurement":"ppm"})
+
+    engine = module.Runtime("0123456789abcdef0123456789abcdef", state, allowed.__contains__,
+                            lambda:now, verified_source=lambda _:True,
+                            artifacts={"ramka":{"bindings":{"policies":policies, "subjects":[]}}})
+    if change == "conflict":
+        def query():
+            return engine.query(endpoint, "climate-air.air_assessment", 1, "air.v1", {})
+        answer = query()
+        assert high not in allowed
+        assert answer["limitations"] == ["missing_policy"]
+        assert answer == query()
+        return
+
+    def discover():
+        supported = [{"queryType":"air-query.v1","answerType":"air.v1"},
+                     {"queryType":"light-query.v1","answerType":"lights.v1"}]
+        return [r for r in engine.capabilities(endpoint, supported) if r["answerType"] == "air.v1"]
+
+    results = discover()
+    if change == "replace":
+        assert room["label"] == "New"
+        assert not results
+    else:
+        assert len(results) == 2
+        assert results == discover()
