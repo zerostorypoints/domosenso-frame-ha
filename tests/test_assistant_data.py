@@ -179,3 +179,38 @@ def test_air_final_dependencies_after_other_reads(change):
     else:
         assert len(results) == 2
         assert results == discover()
+
+
+@pytest.mark.parametrize("when", ["before_assessment", "during_assessment", "inline"])
+def test_discovery_drops_removed_policy_and_stops_reading_its_sources(when):
+    from datetime import datetime, timezone
+
+    now = datetime(2026, 12, 15, tzinfo=timezone.utc)
+    desk, window, high = "sensor.desk", "sensor.window", "input_number.high"
+    allowed = {desk, window, high}
+    endpoint = {"id":"wall","air":[{"entity":eid,"label":eid,"metric":"co2"} for eid in (desk,window)]}
+    artifacts = {}
+    if when == "inline":
+        endpoint["air"][0]["policy"] = {"higher_is_better":False, "levels":[[800,"good"],[1200,"raised"],[None,"high"]]}
+    else:
+        policy = {"entity":desk,"metric":"co2","unit":"ppm","higher_is_better":False,
+                  "levels":[800,1200],"helpers":{"high":high}}
+        artifacts["ramka"] = {"bindings":{"policies":[policy],"subjects":[]}}
+    reads = []
+
+    def state(entity):
+        reads.append(entity)
+        if entity == desk and reads.count(desk) == (2 if when == "during_assessment" else 1):
+            if when == "inline":
+                allowed.remove(desk)
+            else:
+                endpoint["air"].pop(0)
+        return types.SimpleNamespace(state="700", last_reported=now, attributes={"unit_of_measurement":"ppm"})
+
+    engine = module.Runtime("0123456789abcdef0123456789abcdef", state, allowed.__contains__,
+                            lambda:now, verified_source=lambda _:True, artifacts=artifacts)
+    supported = [{"queryType":"air-query.v1","answerType":"air.v1"}]
+    first = engine.capabilities(endpoint, supported)
+    assert reads.count(desk) == (2 if when == "during_assessment" else 1)
+    assert high not in reads
+    assert first == engine.capabilities(endpoint, supported)

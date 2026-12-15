@@ -204,12 +204,12 @@ class Runtime:
             results=[]
             for cap in READS:
                 scoped=self.effective_endpoint(endpoint,cap)
-                results.extend(r for r in self._capabilities(scoped,supported) if r['id']==cap)
+                results.extend(r for r in self._capabilities(scoped,supported,original,cap) if r['id']==cap)
             scoped=self.effective_endpoint(endpoint,'__explain__')
-            results.extend(r for r in self._capabilities(scoped,supported) if r['id'].endswith('.explain'))
+            results.extend(r for r in self._capabilities(scoped,supported,original,"__explain__") if r['id'].endswith('.explain'))
         else:
             endpoint=self.effective_endpoint(endpoint)
-            results=self._capabilities(endpoint,supported)
+            results=self._capabilities(endpoint,supported,original)
         # Discovery can also perform later reads. Recheck the original mapping
         # after all adapters have finished, before returning labels or IDs.
         kept = []
@@ -218,6 +218,8 @@ class Runtime:
                 current = self._air(self.effective_endpoint(original, result['id']))
                 now, candidates = result.pop('_air_samples')
                 retained = self._retained_air(candidates, current)
+                if result['id'].endswith('air_assessment') and not self._offers_assessment([s for s, *_ in retained]):
+                    continue
                 answer = self._air_result(result["id"], now, retained)
                 result.update(availability=answer['availability'], limitations=answer['limitations'],
                               availabilityAsOf=answer['asOf'])
@@ -258,7 +260,7 @@ class Runtime:
         return authorized_subjects(rows, {f['entity'] for r in rows for f in r['fields'].values()},
                                    self.permitted, self.state_get, self.installation_id, endpoint['id'],registry_id=self.registry_id,required_roles=('temperature',))
 
-    def _capabilities(self, endpoint, supported):
+    def _capabilities(self, endpoint, supported, original=None, scope=None):
         pair = {'queryType': 'temperature-query.v1', 'answerType': 'temperature.v1'}
         light_pair = {'queryType': 'light-query.v1', 'answerType': 'lights.v1'}
         results = []
@@ -347,8 +349,11 @@ class Runtime:
             air = self._air(endpoint)
             if air:
                 for cap in ('climate-air.air_readings','climate-air.air_assessment'):
-                    if cap.endswith('air_assessment') and not any(s.get('policy') for s in air) and not any(b['bindings']['policies'] for b in self.artifacts.values()):continue
-                    samples = self._air_samples(air, cap)
+                    if scope and scope != cap:
+                        continue
+                    if cap.endswith('air_assessment') and not self._offers_assessment(air):
+                        continue
+                    samples = self._air_samples(air, cap, original)
                     results.append({'id':cap,'revision':1,'queryType':'air-query.v1','answerType':'air.v1',
                                     'title':{'en':'Air','de':'Luft','pl':'Powietrze'},
                                     'description':{'en':'Read mapped air measurements.','de':'Zugeordnete Luftmesswerte lesen.','pl':'Odczyt pomiarów powietrza.'},
@@ -762,16 +767,29 @@ class Runtime:
         mapped={r['fields']['measurement']['entity'] for r in rows}
         return authorized_subjects(rows,mapped,self.permitted,self.state_get,self.installation_id,endpoint['id'],registry_id=self.registry_id,required_roles=('measurement',))
 
-    def _air_samples(self, subjects, capability):
+    def _offers_assessment(self, subjects):
+        bindings = {(s['metric'], s['fields']['measurement']['entity']) for s in subjects}
+        return any(s.get('policy') for s in subjects) or any(
+            (p.get('metric'), p.get('entity')) in bindings
+            for bundle in self.artifacts.values() for p in bundle['bindings']['policies']
+        )
+
+    def _air_samples(self, subjects, capability, original):
         """Collect request-local evidence. Discovery finalizes it after all adapters have read."""
         import math
         import uuid
         from .semantics import assess, UNITS
         now = self.now()
         candidates_by_source = []
+
+        def mapped(subject):
+            if original is None:
+                return True
+            return subject in self._air(self.effective_endpoint(original, capability))
+
         for subject in subjects:
             eid = subject['fields']['measurement']['entity']
-            if not self.permitted(eid):
+            if not self.permitted(eid) or not mapped(subject):
                 continue
             limitations = set()
             helper_ids = ()
@@ -799,7 +817,10 @@ class Runtime:
                     helper_ids = tuple(helper for p in candidates
                                        if (p.get('metric'), p.get('entity'), p.get('unit')) == (subject['metric'], eid, unit)
                                        for helper in p.get('helpers', {}).values())
-                    selected,reason=resolve_air_policy(subject['metric'],eid,unit,None,candidates,self.state_get,self.permitted)
+                    selected, reason = resolve_air_policy(
+                        subject['metric'], eid, unit, None, candidates, self.state_get,
+                        lambda helper: self.permitted(helper) and self.permitted(eid) and mapped(subject),
+                    )
                     if reason:limitations.add(reason)
                     else:
                         policy_levels=selected['levels']; policy_source=selected['source'];direction='higher_is_better' if selected['higher_is_better'] else 'lower_is_better'
@@ -819,7 +840,7 @@ class Runtime:
         return now, candidates_by_source
 
     def _air_answer(self, subjects, capability, *, original=None):
-        now, candidates = self._air_samples(subjects, capability)
+        now, candidates = self._air_samples(subjects, capability, original)
         current = self._air(self.effective_endpoint(original, capability)) if original is not None else subjects
         return self._air_result(capability, now, self._retained_air(candidates, current))
 
