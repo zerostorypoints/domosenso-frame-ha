@@ -101,12 +101,26 @@ def merge_verified_bindings(endpoint, artifacts, capability=None):
     return result
 
 
+def _air_unit(metric, unit):
+    """Canonical v1 spelling only, without inferring missing units or converting values."""
+    if metric == "pm2_5" and unit in ("μg/m³", "µg/m3", "μg/m3", "ug/m3"):
+        return "µg/m³"
+    if metric == "score" and unit == "/100":
+        return "%"
+    return unit
+
+
+def _air_policy_matches(policy, metric, entity, unit):
+    return (policy.get("metric") == metric and policy.get("entity") == entity
+            and _air_unit(metric, policy.get("unit")) == _air_unit(metric, unit))
+
+
 def resolve_air_policy(metric, entity, unit, override, policies, state_get, permitted):
     """Resolve an exact scoped tuple; never read helpers lacking user permission."""
     import math
     if override:
         return override, None
-    candidates=[p for p in policies if (p.get('metric'),p.get('entity'),p.get('unit'))==(metric,entity,unit)]
+    candidates=[p for p in policies if _air_policy_matches(p, metric, entity, unit)]
     if not candidates:return None,'missing_policy'
     fingerprints={(tuple(p['levels']),p['higher_is_better'],tuple(sorted(p.get('helpers',{}).items()))) for p in candidates}
     if len(fingerprints)!=1:return None,'conflicting_policy'
@@ -835,7 +849,7 @@ class Runtime:
                 else:
                     candidates=[p for b in self.artifacts.values() for p in b['bindings']['policies']]
                     helper_ids = tuple(helper for p in candidates
-                                       if (p.get('metric'), p.get('entity'), p.get('unit')) == (subject['metric'], eid, unit)
+                                       if _air_policy_matches(p, subject['metric'], eid, unit)
                                        for helper in p.get('helpers', {}).values())
                     selected, reason = resolve_air_policy(
                         subject['metric'], eid, unit, None, candidates, self.state_get,
@@ -853,7 +867,7 @@ class Runtime:
             fid=str(uuid.uuid5(uuid.UUID(subject['id']),subject['metric'])); evid=str(uuid.uuid5(uuid.UUID(fid),'evidence'))
             e={'id':evid,'sourceRef':str(uuid.uuid5(uuid.UUID(subject['id']),'measurement-source')),'observedAt':None,'reportedAt':reported.isoformat() if reported and reported.tzinfo else None,'freshnessBasis':'source_report' if freshness!='unknown' else 'unknown','maxAgeSeconds':self.max_age,'freshness':freshness}
             if assessment!='unknown':e['policy']={'id':'air-band','revision':1,'bounds':{f'level{i+1}':v for i,v in enumerate(policy_levels)},'direction':direction,'source':policy_source}
-            wire_unit = 'µg/m³' if subject['metric']=='pm2_5' and unit in ('µg/m3','μg/m3') else '%' if subject['metric']=='score' and unit=='/100' else unit
+            wire_unit = _air_unit(subject["metric"], unit)
             fact = {'id':fid,'subjectId':subject['id'],'roomId':subject.get('roomId',subject['id']),'label':subject['label'],'metric':subject['metric'],'value':value if status=='usable' else None,'unit':wire_unit or None,'status':status,'assessment':assessment,'evidenceRefs':[evid]}
             candidates_by_source.append((subject, helper_ids, fact, e, limitations, usable))
 

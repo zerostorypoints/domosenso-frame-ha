@@ -232,3 +232,39 @@ def test_discovery_does_not_reauthorize_every_other_room_for_each_sample():
     results = engine.capabilities(endpoint,[{"queryType":"air-query.v1","answerType":"air.v1"}])
     assert len(results[0]["subjects"]) == len(endpoint["air"])
     assert len(checks) <= 8 * len(endpoint["air"])
+
+
+@pytest.mark.parametrize("metric,declared,reported,wire,levels", [
+    ("pm2_5", "µg/m³", "μg/m³", "µg/m³", [15,35]),
+    ("pm2_5", "µg/m³", "µg/m3", "µg/m³", [15,35]),
+    ("score", "/100", "%", "%", [80,60]),
+])
+def test_equivalent_air_units_match_exact_source_policy_and_keep_helper_guards(metric,declared,reported,wire,levels):
+    from datetime import datetime, timezone
+
+    now = datetime(2026, 12, 15, tzinfo=timezone.utc)
+    eid, helper = "sensor.air", "input_number.fair"
+    endpoint = {"id":"wall","air":[{"entity":eid,"label":"Desk","metric":metric}]}
+    policy = {"entity":eid, "metric":metric, "unit":declared, "levels":levels,
+              "higher_is_better":metric=="score","helpers":{"fair":helper}}
+    allowed = {eid,helper}
+    sample = types.SimpleNamespace(state="70" if metric=="score" else "27",last_reported=now,
+                                   attributes={"unit_of_measurement":reported})
+    def state(entity):
+        assert entity in allowed
+        return sample if entity == eid else types.SimpleNamespace(state=str(levels[0]))
+    engine = module.Runtime("0123456789abcdef0123456789abcdef", state, allowed.__contains__,
+                            lambda:now, verified_source=lambda _:True,
+                            artifacts={"ramka":{"bindings":{"policies":[policy],"subjects":[]}}})
+    def ask():
+        return engine.query(endpoint,"climate-air.air_assessment",1,"air.v1",{})
+    fact, = ask()["facts"]
+    assert (fact["unit"],fact["assessment"]) == (wire,"raised")
+    assert sample.attributes["unit_of_measurement"] == reported
+    policy["entity"] = "sensor.other"
+    assert ask()["limitations"] == ["missing_policy"]
+    policy["entity"] = eid
+    allowed.remove(helper)
+    assert ask()["limitations"] == ["missing_policy"]
+    sample.attributes["unit_of_measurement"] = "ppb"
+    assert ask()["limitations"] == ["invalid_unit"]
