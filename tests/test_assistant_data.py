@@ -250,8 +250,13 @@ def test_equivalent_air_units_match_exact_source_policy_and_keep_helper_guards(m
     allowed = {eid,helper}
     sample = types.SimpleNamespace(state="70" if metric=="score" else "27",last_reported=now,
                                    attributes={"unit_of_measurement":reported})
+    later = "sensor.later"
+
     def state(entity):
         assert entity in allowed
+        if entity == later:
+            allowed.discard(helper)
+            return sample
         return sample if entity == eid else types.SimpleNamespace(state=str(levels[0]))
     engine = module.Runtime("0123456789abcdef0123456789abcdef", state, allowed.__contains__,
                             lambda:now, verified_source=lambda _:True,
@@ -268,3 +273,15 @@ def test_equivalent_air_units_match_exact_source_policy_and_keep_helper_guards(m
     assert ask()["limitations"] == ["missing_policy"]
     sample.attributes["unit_of_measurement"] = "ppb"
     assert ask()["limitations"] == ["invalid_unit"]
+
+    # Matching the policy and tracking its dependencies must use the same unit aliases.
+    sample.attributes["unit_of_measurement"] = reported
+    allowed.update({helper, later})
+    endpoint["air"].append({"entity":later, "label":"Window", "metric":metric})
+    answer = ask()
+    assert helper not in allowed
+    assert len(answer["facts"]) == 2
+    assert all(f["assessment"] == "unknown" and f["value"] is None for f in answer["facts"])
+    assert not any("policy" in item for item in answer["evidence"])
+    assert answer["coverage"]["evaluated"] == 0
+    assert "missing_policy" in answer["limitations"]
