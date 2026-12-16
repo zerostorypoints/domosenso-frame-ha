@@ -101,12 +101,26 @@ def merge_verified_bindings(endpoint, artifacts, capability=None):
     return result
 
 
+def _air_unit(metric, unit):
+    """Canonical v1 spelling only, without inferring missing units or converting values."""
+    if metric == "pm2_5" and unit in ("μg/m³", "µg/m3", "μg/m3", "ug/m3"):
+        return "µg/m³"
+    if metric == "score" and unit == "/100":
+        return "%"
+    return unit
+
+
+def _air_policy_matches(policy, metric, entity, unit):
+    return (policy.get("metric") == metric and policy.get("entity") == entity
+            and _air_unit(metric, policy.get("unit")) == _air_unit(metric, unit))
+
+
 def resolve_air_policy(metric, entity, unit, override, policies, state_get, permitted):
     """Resolve an exact scoped tuple; never read helpers lacking user permission."""
     import math
     if override:
         return override, None
-    candidates=[p for p in policies if (p.get('metric'),p.get('entity'),p.get('unit'))==(metric,entity,unit)]
+    candidates=[p for p in policies if _air_policy_matches(p, metric, entity, unit)]
     if not candidates:return None,'missing_policy'
     fingerprints={(tuple(p['levels']),p['higher_is_better'],tuple(sorted(p.get('helpers',{}).items()))) for p in candidates}
     if len(fingerprints)!=1:return None,'conflicting_policy'
@@ -118,6 +132,8 @@ def resolve_air_policy(metric, entity, unit, override, policies, state_get, perm
         values=[]
         for role in aliases:
             if role not in helpers:continue
+            if not permitted(helpers[role]):
+                return None, 'missing_policy'
             state=state_get(helpers[role])
             try:
                 n=float(state.state)
@@ -126,6 +142,8 @@ def resolve_air_policy(metric, entity, unit, override, policies, state_get, perm
             except (AttributeError,TypeError,ValueError):fallback=True
         if len(set(values))>1:return None,'conflicting_policy'
         if values:levels[i]=values[0]
+    if any(not permitted(eid) for eid in helpers.values()):
+        return None, 'missing_policy'
     if (policy['higher_is_better'] and not levels[0]>levels[1]) or (not policy['higher_is_better'] and not levels[0]<levels[1]):return None,'conflicting_policy'
     policy['levels']=levels;policy['source']='fallback' if fallback or not helpers else 'configured'
     return policy,None
@@ -193,18 +211,41 @@ class Runtime:
         return out
 
     def capabilities(self, endpoint, supported):
+        original = endpoint
         if endpoint.get('assistant',{}).get('source_policy'):
             from .assistant_selection import READS
             # Scope before any adapter reads facts, including direct API queries.
             results=[]
             for cap in READS:
                 scoped=self.effective_endpoint(endpoint,cap)
-                results.extend(r for r in self._capabilities(scoped,supported) if r['id']==cap)
+                results.extend(r for r in self._capabilities(scoped,supported,original,cap) if r['id']==cap)
             scoped=self.effective_endpoint(endpoint,'__explain__')
-            results.extend(r for r in self._capabilities(scoped,supported) if r['id'].endswith('.explain'))
+            results.extend(r for r in self._capabilities(scoped,supported,original,"__explain__") if r['id'].endswith('.explain'))
         else:
             endpoint=self.effective_endpoint(endpoint)
-            results=self._capabilities(endpoint,supported)
+            results=self._capabilities(endpoint,supported,original)
+        # Discovery can also perform later reads. Recheck the original mapping
+        # after all adapters have finished, before returning labels or IDs.
+        kept = []
+        for result in results:
+            if result['answerType'] == 'air.v1':
+                current = self._air(self.effective_endpoint(original, result['id']))
+                now, candidates = result.pop('_air_samples')
+                retained = self._retained_air(candidates, current)
+                if result['id'].endswith('air_assessment') and not self._offers_assessment([s for s, *_ in retained]):
+                    continue
+                answer = self._air_result(result["id"], now, retained)
+                result.update(availability=answer['availability'], limitations=answer['limitations'],
+                              availabilityAsOf=answer['asOf'])
+                result['subjects'] = [
+                    {key: subject[key] for key in ('id', 'kind', 'label', 'roomId', 'roomLabel')
+                     if key in subject and subject[key] is not None}
+                    for subject, *_ in retained
+                ]
+                if not result['subjects']:
+                    continue
+            kept.append(result)
+        results = kept
         for result in results:
             cid=result['id'].partition('.')[0]
             bundle=self.artifacts.get(cid)
@@ -221,7 +262,8 @@ class Runtime:
         return results
 
     def query(self, endpoint, capability, revision, answer_type, arguments):
-        return self._query(self.effective_endpoint(endpoint,capability),capability,revision,answer_type,arguments)
+        return self._query(self.effective_endpoint(endpoint,capability),capability,revision,answer_type,arguments,
+                           original=endpoint)
 
     def _temperatures(self, endpoint):
         rows = [r for r in endpoint.get('assistant', {}).get('subjects', []) if r.get('kind') == 'room' and 'temperature' in r.get('fields', {})]
@@ -232,7 +274,7 @@ class Runtime:
         return authorized_subjects(rows, {f['entity'] for r in rows for f in r['fields'].values()},
                                    self.permitted, self.state_get, self.installation_id, endpoint['id'],registry_id=self.registry_id,required_roles=('temperature',))
 
-    def _capabilities(self, endpoint, supported):
+    def _capabilities(self, endpoint, supported, original=None, scope=None):
         pair = {'queryType': 'temperature-query.v1', 'answerType': 'temperature.v1'}
         light_pair = {'queryType': 'light-query.v1', 'answerType': 'lights.v1'}
         results = []
@@ -321,15 +363,17 @@ class Runtime:
             air = self._air(endpoint)
             if air:
                 for cap in ('climate-air.air_readings','climate-air.air_assessment'):
-                    if cap.endswith('air_assessment') and not any(s.get('policy') for s in air) and not any(b['bindings']['policies'] for b in self.artifacts.values()):continue
-                    answer = self._air_answer(air,cap)
+                    if scope and scope != cap:
+                        continue
+                    if cap.endswith('air_assessment') and not self._offers_assessment(air):
+                        continue
+                    samples = self._air_samples(air, cap, original)
                     results.append({'id':cap,'revision':1,'queryType':'air-query.v1','answerType':'air.v1',
                                     'title':{'en':'Air','de':'Luft','pl':'Powietrze'},
                                     'description':{'en':'Read mapped air measurements.','de':'Zugeordnete Luftmesswerte lesen.','pl':'Odczyt pomiarów powietrza.'},
                                     'examples':{'en':['What is the air quality?'],'de':['Wie ist die Luftqualität?'],'pl':['Jaka jest jakość powietrza?']},
-                                    'configuration':'configured','availability':answer['availability'],'limitations':answer['limitations'],
-                                    'availabilityBasis':'live_states','availabilityAsOf':answer['asOf'],
-                                    'subjects':[{'id':x['id'],'kind':x['kind'],'label':x['label'],**({'roomId':x['roomId']} if x.get('roomId') else {}),**({'roomLabel':x['roomLabel']} if x.get('roomLabel') else {})} for x in air]})
+                                    'configuration':'configured','availabilityBasis':'live_states',
+                                    '_air_samples':samples})
         if {'queryType':'calendar-query.v1','answerType':'calendar.v1'} in supported:
             calendars = self._calendars(endpoint)
             if calendars:
@@ -377,7 +421,7 @@ class Runtime:
                  'availabilityBasis': 'live_states', 'availabilityAsOf': answer['asOf'],
                  'subjects': [{'id': s['id'], 'kind': s['kind'], 'label': s['label'], **({'roomId':s['roomId']} if s.get('roomId') else {}), **({'roomLabel':s['roomLabel']} if s.get('roomLabel') else {})} for s in subjects]}] + results
 
-    def _query(self, endpoint, capability, revision, answer_type, arguments):
+    def _query(self, endpoint, capability, revision, answer_type, arguments, *, original=None):
         if isinstance(capability,str) and capability.endswith('.explain') and type(revision) is int and revision == 1 and answer_type == 'component-description.v1':
             if arguments != {}:raise ValueError('Invalid explanation arguments')
             cid=capability[:-8]; entry=self._explanation(endpoint,cid)
@@ -444,7 +488,7 @@ class Runtime:
             if 'roomId' in arguments:subjects=[s for s in subjects if s.get('roomId')==arguments['roomId']]
             if arguments.get('metric'):subjects=[s for s in subjects if s['metric']==arguments['metric']]
             if not subjects:raise ValueError('Unknown source')
-            return self._air_answer(subjects,capability)
+            return self._air_answer(subjects,capability, original=original)
         if capability in ('media.now_playing','media.status') and type(revision) is int and revision == 1 and answer_type == 'media.v1':
             if not isinstance(arguments,dict) or set(arguments)-{'roomId','subjectId'} or 'roomId' in arguments and 'subjectId' in arguments:
                 raise ValueError('Invalid media arguments')
@@ -737,13 +781,53 @@ class Runtime:
         mapped={r['fields']['measurement']['entity'] for r in rows}
         return authorized_subjects(rows,mapped,self.permitted,self.state_get,self.installation_id,endpoint['id'],registry_id=self.registry_id,required_roles=('measurement',))
 
-    def _air_answer(self, subjects, capability):
+    def _offers_assessment(self, subjects):
+        bindings = {(s['metric'], s['fields']['measurement']['entity']) for s in subjects}
+        return any(s.get('policy') for s in subjects) or any(
+            (p.get('metric'), p.get('entity')) in bindings
+            for bundle in self.artifacts.values() for p in bundle['bindings']['policies']
+        )
+
+    def _air_samples(self, subjects, capability, original):
+        """Collect request-local evidence. Discovery finalizes it after all adapters have read."""
+        import copy
         import math
         import uuid
         from .semantics import assess, UNITS
-        now=self.now(); facts=[]; evidence=[]; limitations=set(); evaluated=0
+        now = self.now()
+        candidates_by_source = []
+
+        # Rebuild the mapping on a configuration change, not on every state
+        # or helper read. Never cache a permission decision across reads.
+        snapshot, bindings = None, {}
+
+        def mapped(subject):
+            nonlocal snapshot
+            if original is None:
+                return True
+            if snapshot != original:
+                snapshot = copy.deepcopy(original)
+                bindings.clear()
+                for row in self._air(self.effective_endpoint(snapshot, capability)):
+                    key = (row["metric"], row["fields"]["measurement"]["entity"])
+                    bindings.setdefault(key, []).append(row)
+            entity = subject["fields"]["measurement"]["entity"]
+            if subject not in bindings.get((subject["metric"], entity), ()):
+                return False
+            if self.registry_id is None:
+                return True
+            return subject in authorized_subjects(
+                [subject], {entity}, self.permitted, self.state_get, self.installation_id, original["id"],
+                registry_id=self.registry_id, required_roles=("measurement",),
+            )
+
         for subject in subjects:
-            eid=subject['fields']['measurement']['entity']; state=self.state_get(eid) if self.permitted(eid) else None
+            eid = subject['fields']['measurement']['entity']
+            if not self.permitted(eid) or not mapped(subject):
+                continue
+            limitations = set()
+            helper_ids = ()
+            state = self.state_get(eid)
             attrs=getattr(state,'attributes',{}) if state else {}; reported=getattr(state,'last_reported',None); unit=attrs.get('unit_of_measurement',''); value=None
             try:
                 n=float(state.state)
@@ -764,7 +848,13 @@ class Runtime:
                     except ValueError:limitations.add('missing_policy')
                 else:
                     candidates=[p for b in self.artifacts.values() for p in b['bindings']['policies']]
-                    selected,reason=resolve_air_policy(subject['metric'],eid,unit,None,candidates,self.state_get,self.permitted)
+                    helper_ids = tuple(helper for p in candidates
+                                       if _air_policy_matches(p, subject['metric'], eid, unit)
+                                       for helper in p.get('helpers', {}).values())
+                    selected, reason = resolve_air_policy(
+                        subject['metric'], eid, unit, None, candidates, self.state_get,
+                        lambda helper: self.permitted(helper) and self.permitted(eid) and mapped(subject),
+                    )
                     if reason:limitations.add(reason)
                     else:
                         policy_levels=selected['levels']; policy_source=selected['source'];direction='higher_is_better' if selected['higher_is_better'] else 'lower_is_better'
@@ -774,13 +864,44 @@ class Runtime:
                         assessment={'good':'good','fair':'raised','poor':'high'}[level['level']] if level else 'unknown'
             usable=status=='usable' and (not capability.endswith('air_assessment') or assessment!='unknown')
             if status=='usable' and not usable:status='unverified'
-            evaluated+=int(usable)
             fid=str(uuid.uuid5(uuid.UUID(subject['id']),subject['metric'])); evid=str(uuid.uuid5(uuid.UUID(fid),'evidence'))
             e={'id':evid,'sourceRef':str(uuid.uuid5(uuid.UUID(subject['id']),'measurement-source')),'observedAt':None,'reportedAt':reported.isoformat() if reported and reported.tzinfo else None,'freshnessBasis':'source_report' if freshness!='unknown' else 'unknown','maxAgeSeconds':self.max_age,'freshness':freshness}
             if assessment!='unknown':e['policy']={'id':'air-band','revision':1,'bounds':{f'level{i+1}':v for i,v in enumerate(policy_levels)},'direction':direction,'source':policy_source}
-            evidence.append(e)
-            wire_unit = 'µg/m³' if subject['metric']=='pm2_5' and unit in ('µg/m3','μg/m3') else '%' if subject['metric']=='score' and unit=='/100' else unit
-            facts.append({'id':fid,'subjectId':subject['id'],'roomId':subject.get('roomId',subject['id']),'label':subject['label'],'metric':subject['metric'],'value':value if status=='usable' else None,'unit':wire_unit or None,'status':status,'assessment':assessment,'evidenceRefs':[evid]})
+            wire_unit = _air_unit(subject["metric"], unit)
+            fact = {'id':fid,'subjectId':subject['id'],'roomId':subject.get('roomId',subject['id']),'label':subject['label'],'metric':subject['metric'],'value':value if status=='usable' else None,'unit':wire_unit or None,'status':status,'assessment':assessment,'evidenceRefs':[evid]}
+            candidates_by_source.append((subject, helper_ids, fact, e, limitations, usable))
+
+        return now, candidates_by_source
+
+    def _air_answer(self, subjects, capability, *, original=None):
+        now, candidates = self._air_samples(subjects, capability, original)
+        current = self._air(self.effective_endpoint(original, capability)) if original is not None else subjects
+        return self._air_result(capability, now, self._retained_air(candidates, current))
+
+    def _retained_air(self, candidates, current):
+        # A subject ID can survive a change of measurement or room. Compare
+        # the entire authorized binding before publishing metadata or totals.
+        retained = []
+        for subject, helpers, fact, item, reasons, usable in candidates:
+            if subject not in current or not self.permitted(subject['fields']['measurement']['entity']):
+                continue
+            if any(not self.permitted(helper) for helper in helpers):
+                item.pop('policy', None)
+                fact.update(assessment='unknown', status='unverified', value=None)
+                reasons.discard('conflicting_policy')
+                reasons.add('missing_policy')
+                usable = False
+            retained.append((subject, fact, item, reasons, usable))
+        return retained
+
+    @staticmethod
+    def _air_result(capability, now, retained):
+        facts, evidence, limitations, evaluated = [], [], set(), 0
+        for _, fact, item, reasons, usable in retained:
+            facts.append(fact)
+            evidence.append(item)
+            limitations.update(reasons)
+            evaluated += int(usable)
         order=['good','raised','high']; selected=max((f['assessment'] for f in facts if f['assessment'] in order),key=order.index,default='unknown')
         return {'version':1,'capability':capability,'revision':1,'answerType':'air.v1','asOf':now.isoformat(),
                 'availability':'ready' if evaluated==len(facts) and facts else 'partial' if evaluated else 'unavailable',
