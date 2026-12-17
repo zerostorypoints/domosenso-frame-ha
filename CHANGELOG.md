@@ -1,5 +1,13 @@
 # Changes
 
+## 0.10.0 — pending release
+
+- Optionally collect local window and CO₂ observations, with a 15-minute
+  comparison and monthly summaries. The new Home Memory section in Studio
+  shows capture health. Authorized NG Air screens can request a 30-day
+  comparison. See [setup and retention](docs/home-memory.md). No capture
+  starts until an administrator enables it.
+
 ## 0.9.0 — pending release
 
 - The music bar model gives each component with a HiFiSync drawing a `drawing` address: the
