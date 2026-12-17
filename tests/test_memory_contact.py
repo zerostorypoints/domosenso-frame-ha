@@ -53,3 +53,19 @@ def test_gap_during_confirmation_cannot_be_hidden_by_next_report(tmp_path):
         outputs.extend(t.feed(m.Report(role, value, at, ref)))
     outputs.extend(t.advance(145000))
     assert outputs and outputs[-1].reason == "gap"
+
+
+@pytest.mark.parametrize("value", ["off", "unavailable"])
+def test_same_millisecond_contact_reversal_cancels_opening(tmp_path, value):
+    _, _, binding, ref = setup_store(tmp_path)
+    m = module("memory_contact")
+    tracker = m.ContactTracker(binding)
+    for role, state, at in [
+        ("contact", "off", 1),
+        ("co2", 1200, 1000),
+        ("contact", "on", 50000),
+        ("contact", value, 50000),
+    ]:
+        assert not tracker.feed(m.Report(role, state, at, ref))
+    assert not tracker.advance(80000)
+    assert tracker.edge is None

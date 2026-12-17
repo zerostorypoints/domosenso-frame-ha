@@ -90,3 +90,30 @@ def test_backup_blocks_replacement_runtime(tmp_path):
         await api.async_post_backup(hass)
 
     asyncio.run(exercise())
+
+
+def test_backup_skips_suspended_storage_and_clears_failed_guard(tmp_path):
+    api = module("backup")
+    m = module("memory_runtime")
+    store, _, _, _ = setup_store(tmp_path)
+
+    async def exercise():
+        rt = m.MemoryRuntime(store, asyncio.to_thread, {})
+        hass = SimpleNamespace(data={"domosenso_frame": {"memory": rt}})
+        rt.state = "foreign"
+        await api.async_pre_backup(hass)
+        await api.async_post_backup(hass)
+        assert not rt.paused
+        rt.state = "ready"
+
+        async def fail():
+            rt.paused = True
+            raise TimeoutError()
+
+        rt.quiesce = fail
+        with pytest.raises(TimeoutError):
+            await api.async_pre_backup(hass)
+        assert not hass.data.get("domosenso_frame_memory_backup")
+        assert not rt.paused
+
+    asyncio.run(exercise())

@@ -133,7 +133,9 @@ class Store:
                     os.link(temp, self.path)
                 finally:
                     temp.unlink(missing_ok=True)
-            with closing(self._connect(False)) as db:
+            # SQLite needs write access to roll back an interrupted transaction
+            # before the first read. The startup caller holds the exclusive lock.
+            with closing(self._connect(True)) as db:
                 version = db.execute("PRAGMA user_version").fetchone()[0]
                 if version != 1:
                     return Health("newer_schema" if version > 1 else "unknown_schema")

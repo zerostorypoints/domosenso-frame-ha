@@ -25,7 +25,7 @@ class ContactTracker:
     def reset(self):
         self.edge = self.closed_at = self.latest = None
         self.confirmed = False
-        self.times = {}
+        self.reports = {}
         self.report_gap = False
 
     def finish(self, at, reason="", value=None):
@@ -56,9 +56,11 @@ class ContactTracker:
 
     def feed(self, sample):
         at = sample.at
-        if at <= self.times.get(sample.role, -1):
+        # Distinct transitions can share a millisecond. Keep HA delivery order.
+        previous = self.reports.get(sample.role)
+        if previous and (at < previous.at or sample == previous):
             return ()
-        self.times[sample.role] = at
+        self.reports[sample.role] = sample
         result = self.advance(at)
         if self.edge and sample.ref != self.edge.ref:
             return result + self.finish(at, "revision")

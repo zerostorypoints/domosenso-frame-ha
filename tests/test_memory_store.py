@@ -45,3 +45,34 @@ def test_exclusive_ownership(tmp_path):
         with pytest.raises(BlockingIOError):
             with two.exclusive():
                 pytest.fail()
+
+
+def test_reopen_after_interrupted_write(tmp_path):
+    import subprocess
+    import sys
+
+    store = module("memory_store").Store(tmp_path, "home")
+    original = store.open()
+    # A writer that exits without closing after a spill leaves a hot journal.
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import os, sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute("pragma cache_size=2")
+db.execute("begin immediate")
+db.execute("update meta set sequence=23")
+db.execute("create table unfinished(payload blob)")
+db.execute("insert into unfinished values(zeroblob(262144))")
+os._exit(0)
+""",
+            str(store.path),
+        ],
+        check=True,
+    )
+    with store.exclusive():
+        reopened = store.open()
+    assert reopened.state == "ready"
+    assert (reopened.sequence, reopened.generation) == (0, original.generation)

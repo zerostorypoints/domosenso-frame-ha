@@ -6,8 +6,15 @@ async def async_pre_backup(hass):
         raise ValueError("Backup already active")
     hass.data["domosenso_frame_memory_backup"] = True
     runtime = hass.data.get("domosenso_frame", {}).get("memory")
-    if runtime and not runtime.closed:
+    if not runtime or runtime.closed or runtime.state != "ready":
+        return
+    try:
         await runtime.quiesce()
+    except BaseException:
+        hass.data.pop("domosenso_frame_memory_backup", None)
+        if runtime.paused and not runtime.closed and runtime.state == "ready":
+            await runtime.async_resume()
+        raise
 
 
 async def async_post_backup(hass):
