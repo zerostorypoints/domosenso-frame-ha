@@ -166,7 +166,8 @@ CO2_PROPOSAL=vol.Schema({
     vol.Optional('shadow_study'):CO2_SHADOW,
 })
 DISPLAY=vol.Schema({vol.Optional('locale',default='en'):vol.In(['en','de','pl']),vol.Optional('config'):validate_config,vol.Optional('weather'):cv.entity_id,vol.Optional('status',default=[]):vol.All([vol.Schema({vol.Required('entity'):cv.entity_id,vol.Required('label'):LABEL})],vol.Length(max=64)),vol.Optional('mode_entity'):cv.entity_id,vol.Optional('page_entity'):cv.entity_id})
-ENDPOINT=vol.Schema({vol.Required('id'):vol.Match(r'^[a-z][a-z0-9_-]{0,39}$'),vol.Required('name'):LABEL,
+from .memory_config import validate_memory
+ENDPOINT=vol.Schema({vol.Optional("home_memory"):validate_memory,vol.Required('id'):vol.Match(r'^[a-z][a-z0-9_-]{0,39}$'),vol.Required('name'):LABEL,
     vol.Optional('semantic_version'):vol.In([1]),vol.Optional('metadata_source'):vol.Schema({'component':LABEL,'revision':vol.All(str,vol.Length(max=160))}),
     vol.Optional('hifisync',default=False):cv.boolean,vol.Optional('timers'):validate_timers,vol.Optional('radar'):validate_radar,vol.Optional('display'):DISPLAY,vol.Optional('studio'):validate_sources,vol.Optional('photo_albums'):PHOTO_ALBUMS,
     vol.Optional('co2_proposal'):CO2_PROPOSAL,
@@ -195,6 +196,7 @@ async def async_setup_entry(hass,entry):
         return ok
     except Exception:
         failed=hass.data.get(DOMAIN,{})
+        if memory:=failed.get('memory'):await memory.async_close()
         if radar:=failed.get('radar'):radar.close()
         if cancel:=failed.get('radar_cancel'):cancel()
         if close:=failed.get('bars_close'):close()
@@ -213,6 +215,7 @@ async def _async_reload_entry(hass,entry):
 async def async_unload_entry(hass,entry):
     state=hass.data.get(DOMAIN)
     if not state or state.get('entry_id')!=entry.entry_id:return True
+    if memory:=state.get('memory'):await memory.async_close()
     # Notify directly before teardown: bus callbacks can run after proofs are gone.
     for notify in list(state.get('lifecycle_listeners',{}).values()):notify()
     # Durable identity, grants and mappings remain on disk; connection proofs do not.
@@ -321,9 +324,17 @@ async def _async_setup_bridge(hass,settings,source,entry_id=None):
     _start_listeners(hass,state,settings.get('bars',[]),later)
     _start_bars(hass,state,settings.get('bars',[]),later)
     for command in [layout_get,layout_save,profile,begin,finish,status,data,display,dashboard,subscribe,devices,approve,revoke,remove_device,screen]:register_command(hass,command)
-    await register_static_paths(hass,[StaticPathConfig('/domosenso_frame/hifisync-panel.js',str(Path(__file__).with_name('hifisync-panel.js')),False),StaticPathConfig('/domosenso_frame/timer-panel.js',str(Path(__file__).with_name('timer-panel.js')),False),StaticPathConfig('/domosenso_frame/assistant-panel.js',str(Path(__file__).with_name('assistant-panel.js')),False),StaticPathConfig('/domosenso_frame/panel.js',str(Path(__file__).with_name('panel.js')),False),StaticPathConfig('/domosenso_frame/editor.js',str(Path(__file__).with_name('editor.js')),False),StaticPathConfig('/domosenso_frame/editor-model.js',str(Path(__file__).with_name('editor-model.js')),False),StaticPathConfig('/domosenso_frame/ui/0.1.0',str(Path(__file__).parent/'ui/0.1.0'),False)])
+    await register_static_paths(hass,[StaticPathConfig('/domosenso_frame/hifisync-panel.js',str(Path(__file__).with_name('hifisync-panel.js')),False),StaticPathConfig('/domosenso_frame/timer-panel.js',str(Path(__file__).with_name('timer-panel.js')),False),StaticPathConfig('/domosenso_frame/assistant-panel.js',str(Path(__file__).with_name('assistant-panel.js')),False),StaticPathConfig('/domosenso_frame/memory-panel.js',str(Path(__file__).with_name('memory-panel.js')),False),StaticPathConfig('/domosenso_frame/panel.js',str(Path(__file__).with_name('panel.js')),False),StaticPathConfig('/domosenso_frame/editor.js',str(Path(__file__).with_name('editor.js')),False),StaticPathConfig('/domosenso_frame/editor-model.js',str(Path(__file__).with_name('editor-model.js')),False),StaticPathConfig('/domosenso_frame/ui/0.1.0',str(Path(__file__).parent/'ui/0.1.0'),False)])
     frontend.async_register_built_in_panel(hass,'custom',sidebar_title='DomoSenso Frame',sidebar_icon='mdi:tablet-dashboard',frontend_url_path=DOMAIN,require_admin=True,
       config={'_panel_custom':{'name':'domosenso-frame-panel','module_url':'/domosenso_frame/panel.js','embed_iframe':False,'trust_external':False}})
+    if any(e.get("home_memory", {}).get("enabled") for e in endpoints.values()):
+        try:
+            from .memory_runtime import async_setup as setup_memory
+            await setup_memory(hass, state)
+            from .memory_api import register as register_memory
+            register_memory(hass, state["memory"], register_command)
+        except Exception as exc:
+            logging.getLogger(__name__).error("Home Memory unavailable (%s)", type(exc).__name__)
     return True
 
 def _start_listeners(hass,state,bars,later):

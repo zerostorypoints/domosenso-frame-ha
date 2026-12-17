@@ -42,13 +42,15 @@
         "data": {
           "photo_albums_enabled": "Zarządzanie albumami na tej ramce",
           "photo_albums_entity": "Czujnik wyboru albumu Ramka",
-          "photo_albums_script": "Skrypt wyboru albumu Ramka"
+          "photo_albums_script": "Skrypt wyboru albumu Ramka",
+          "home_memory": "Pamięć domu"
         }
       }
     },
     "error": {
       "albums_required": "Włącz zarządzanie albumami i wybierz czujnik oraz skrypt wyboru albumu.",
-      "invalid_albums": "Wybierz czujnik (sensor.…) i skrypt (script.…) o prawidłowych identyfikatorach encji."
+      "invalid_albums": "Wybierz czujnik (sensor.…) i skrypt (script.…) o prawidłowych identyfikatorach encji.",
+      "invalid_memory": "Sprawdź źródła i dostęp do pamięci domu."
     },
     "abort": {
       "yaml_configured": "Zarządzania albumami nie można zmienić tutaj, gdy DomoSenso Frame jest skonfigurowany w YAML. Ustaw `photo_albums` dla panelu w konfiguracji YAML."

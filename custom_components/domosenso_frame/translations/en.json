@@ -42,13 +42,15 @@
         "data": {
           "photo_albums_enabled": "Album management on this frame",
           "photo_albums_entity": "Ramka album choice sensor",
-          "photo_albums_script": "Ramka album choice script"
+          "photo_albums_script": "Ramka album choice script",
+          "home_memory": "Home Memory"
         }
       }
     },
     "error": {
       "albums_required": "Enable album management and choose both the album choice sensor and script.",
-      "invalid_albums": "Choose a sensor (sensor.…) and a script (script.…) that are valid entity IDs."
+      "invalid_albums": "Choose a sensor (sensor.…) and a script (script.…) that are valid entity IDs.",
+      "invalid_memory": "Check Home Memory sources and access."
     },
     "abort": {
       "yaml_configured": "Album management can't be changed here while DomoSenso Frame is configured in YAML; set `photo_albums` on the endpoint in YAML."
