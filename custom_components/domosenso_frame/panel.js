@@ -1,3 +1,4 @@
+import './memory-panel.js';
 import './ui/0.2.7/studio.js';
 import './assistant-panel.js';
 import './timer-panel.js';
@@ -356,6 +357,8 @@ class DomoSensoFramePanel extends HTMLElement {
   const changed=this._hass?.connection!==value?.connection||this._hass?.user?.id!==value?.user?.id;
   this._hass=value;this.mount();
   this.editor.hass=value;this.assistant.hass=value;this.timers.hass=value;this.hifisync.hass=value;
+  this.memory.hass=value;
+  this.memoryTab.hidden=value?.user?.is_admin!==true;
   this.agent.hass=value;
   this.agentTab.textContent=this.agent.words.title;
   this.agentTab.hidden=value?.user?.is_admin!==true;
@@ -372,6 +375,7 @@ class DomoSensoFramePanel extends HTMLElement {
   if(this.editor)return;
   this.hifisync=document.createElement('domosenso-frame-hifisync');this.timers=document.createElement('domosenso-frame-timers');this.assistant=document.createElement('domosenso-frame-assistant');this.grants=document.createElement('div');this.editor=document.createElement('domosenso-frame-studio');this.welcome=document.createElement('section');
   this.homeProfile=document.createElement('section');
+  this.memory=document.createElement('domosenso-frame-memory');
   this.agent=document.createElement('domosenso-frame-agent');
   this.homeProfile.style.cssText='padding:24px;font-family:sans-serif';
   this.welcome.style.cssText='padding:24px;max-width:760px;font-family:sans-serif;line-height:1.6';
@@ -379,6 +383,8 @@ class DomoSensoFramePanel extends HTMLElement {
   for(const text of ['1. Choose sources for this frame. In Template Studio, Map sources shows eligible sensors and entities; Suggested is a hint, not automatic permission. Empty mappings are allowed. Air measurements have no inferred quality thresholds.', '2. Open the Android app, enter this Home Assistant address and sign in. Select your frame. The app includes its display; a custom HA dashboard is not required.', '3. Open Devices and pairing here. Compare the six-digit code shown on the tablet before approving. Approval is specific to the device, HA user and frame.', '4. Use Template Studio to arrange widgets and apply a template after the tablet connects. Sources, templates and device grants are managed separately.']){const p=document.createElement('p');p.textContent=text;this.welcome.append(p);}
   const show=view=>{this.hifisync.hidden=view!=='hifisync';this.hifisync.style.display=view==='hifisync'?'block':'none';if(view==='hifisync')this.hifisync.load();this.timers.hidden=view!=='timers';this.timers.style.display=view==='timers'?'block':'none';this.assistant.hidden=view!=='assistant';this.assistant.style.display=view==='assistant'?'block':'none';this.editor.hidden=view!=='studio';this.editor.style.display=view==='studio'?'block':'none';this.grants.hidden=view!=='devices';this.welcome.hidden=view!=='welcome';this.homeProfile.hidden=view!=='profile';
    if(view==='profile')this.loadHomeProfile();
+   this.memory.hidden=view!=='memory';
+   if(view==='memory')this.memory.refresh();else this.memory.clear();
    this.agent.hidden=view!=='agent';
    this.agent.active=view==='agent';
   };
@@ -387,7 +393,9 @@ class DomoSensoFramePanel extends HTMLElement {
   for(const [label,view] of [['Get started','welcome'],['Template Studio','studio'],['Devices and pairing','devices'],['Assistant sources','assistant'],['Timers / Timer / Minutniki','timers'],['HiFiSync','hifisync'],['Home Profile','profile']])tabs.append(makeButton(label,()=>show(view)));
   this.agentTab=makeButton(this.agent.words.title,()=>show('agent'));
   this.agentTab.hidden=true;
-  tabs.append(this.agentTab);
+  this.memoryTab=makeButton('Home Memory',()=>show('memory'));
+  this.memoryTab.hidden=true;
+  tabs.append(this.agentTab,this.memoryTab);
   const links=document.createElement('div');links.style.cssText='display:flex;flex-wrap:wrap;gap:8px';
   for(const [label,group] of [['Map radar','radar'],['Map temperature','rooms'],['Map air','air'],['Map weather','weather'],['Map calendars','calendars'],['Map media','media']])links.append(makeButton(label,async()=>{show('studio');if(!this.editor.mapping)await this.editor.loadMappings();if(this.editor.mapping)this.editor.openMapping(group);}));
   this.assistant.addEventListener('open-manual-assistant',async event=>{
@@ -404,7 +412,7 @@ class DomoSensoFramePanel extends HTMLElement {
   const optional=document.createElement('p');
   optional.textContent='Optional. Set up household routines and comfort preferences for Home Status.';
   this.welcome.append(links,optional,makeButton('Set up Home Profile',()=>show('profile')));
-  this.replaceChildren(tabs,this.welcome,this.editor,this.grants,this.assistant,this.timers,this.hifisync,this.homeProfile,this.agent);
+  this.replaceChildren(tabs,this.welcome,this.editor,this.grants,this.assistant,this.timers,this.hifisync,this.homeProfile,this.agent,this.memory);
   show('welcome');
  }
  async loadHomeProfile(){

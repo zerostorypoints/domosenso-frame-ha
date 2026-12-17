@@ -32,6 +32,8 @@ def build_endpoint(settings,states):
 
 def endpoint_with_options(endpoint,options):
     result={key:value for key,value in endpoint.items() if key!='photo_albums'}
+    if 'home_memory' in options:
+        result['home_memory']=options['home_memory']
     if options.get('photo_albums_enabled'):
         entity,script=options.get('photo_albums_entity'),options.get('photo_albums_script')
         if not entity or not script:raise ValueError('Album sensor and script are required')
@@ -42,6 +44,10 @@ def options_error(endpoint,options,validate):
     """None when the options give a valid endpoint under validate (the YAML endpoint schema), else the form error."""
     try:candidate=endpoint_with_options(endpoint,options)
     except ValueError:return 'albums_required'
+    if 'home_memory' in candidate:
+        from .memory_config import normalize
+        try:normalize([candidate])
+        except ValueError:return 'invalid_memory'
     try:validate(candidate)
     except Exception:return 'invalid_albums'  # vol.Invalid and validators' ValueError/TypeError
     return None

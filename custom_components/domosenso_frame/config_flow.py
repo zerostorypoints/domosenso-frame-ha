@@ -12,15 +12,18 @@ class FrameOptionsFlow(config_entries.OptionsFlow):
         if self.hass.data.get(DOMAIN,{}).get('source')=='yaml':return self.async_abort(reason='yaml_configured')
         errors={}
         if user_input is not None:
+            user_input={**self.config_entry.options, **user_input}
             if error:=options_error(self.config_entry.data['endpoint'],user_input,ENDPOINT):errors['base']=error
             else:return self.async_create_entry(data=user_input)
         current=self.config_entry.options
         suggested=suggest_photo_albums(self.hass.states)
         def entity(domain):return selector.EntitySelector(selector.EntitySelectorConfig(filter={'domain':domain}))
-        schema=vol.Schema({vol.Optional('photo_albums_enabled',default=False):selector.BooleanSelector(),
+        schema=vol.Schema({vol.Optional("home_memory"):selector.ObjectSelector(),vol.Optional('photo_albums_enabled'):selector.BooleanSelector(),
             vol.Optional('photo_albums_entity'):entity('sensor'),vol.Optional('photo_albums_script'):entity('script')})
         values=user_input or {'photo_albums_enabled':current.get('photo_albums_enabled',False),
             'photo_albums_entity':current.get('photo_albums_entity') or suggested[0],'photo_albums_script':current.get('photo_albums_script') or suggested[1]}
+        if 'home_memory' in current:
+            values.setdefault('home_memory',current['home_memory'])
         return self.async_show_form(step_id='init',data_schema=self.add_suggested_values_to_schema(schema,values),errors=errors)
 
 class FrameConfigFlow(config_entries.ConfigFlow,domain=DOMAIN):

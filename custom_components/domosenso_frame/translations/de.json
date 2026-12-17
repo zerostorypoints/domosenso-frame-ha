@@ -42,13 +42,15 @@
         "data": {
           "photo_albums_enabled": "Albenverwaltung auf diesem Rahmen",
           "photo_albums_entity": "Ramka-Albumauswahl-Sensor",
-          "photo_albums_script": "Ramka-Albumauswahl-Skript"
+          "photo_albums_script": "Ramka-Albumauswahl-Skript",
+          "home_memory": "Home Memory"
         }
       }
     },
     "error": {
       "albums_required": "Aktivieren Sie die Albenverwaltung und wählen Sie Albumauswahl-Sensor und -Skript.",
-      "invalid_albums": "Wählen Sie einen Sensor (sensor.…) und ein Skript (script.…) mit gültigen Entitäts-IDs."
+      "invalid_albums": "Wählen Sie einen Sensor (sensor.…) und ein Skript (script.…) mit gültigen Entitäts-IDs.",
+      "invalid_memory": "Quellen und Zugriff für Home Memory prüfen."
     },
     "abort": {
       "yaml_configured": "Die Albenverwaltung kann hier nicht geändert werden, solange DomoSenso Frame über YAML eingerichtet ist. Setzen Sie `photo_albums` am Endpunkt in YAML."
