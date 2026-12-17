@@ -116,7 +116,7 @@ def apply(db, record):
         if value is not None and (
             type(value) not in (float, int)
             or not math.isfinite(value)
-            or not 0 <= value <= 100000
+            or not 0 < value <= 100000
         ):
             raise ValueError("Invalid ppm")
     if record.reason not in (

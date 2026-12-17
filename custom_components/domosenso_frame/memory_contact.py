@@ -187,7 +187,7 @@ async def attach(hass, runtime, binding):
                 value = float(value)
                 if (
                     not math.isfinite(value)
-                    or not 0 <= value <= 100000
+                    or not 0 < value <= 100000
                     or state.attributes.get("unit_of_measurement") != "ppm"
                 ):
                     value = None

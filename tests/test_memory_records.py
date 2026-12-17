@@ -17,6 +17,8 @@ def test_finalize_once_and_correct_in_one_transaction(tmp_path):
         assert (result["count"], result["mean"], result["negative"]) == (1, -440, 1)
         with pytest.raises(ValueError):
             r.apply(db, replace(done, final=float("nan")))
+        with pytest.raises(ValueError, match="Invalid ppm"):
+            r.apply(db, replace(done, start=2, initial=0))
         for n in (0, 1):
             r.apply(db, replace(done, start=n + 10, final=1250 + n))
         assert r.month(db, done.scope, "1970-01")["count"] == 3
