@@ -76,6 +76,32 @@ launches HA Companion, its launcher must be reviewed before using the Android
 Frame app as the display client. Mapping a radar does not disable or rewrite those
 automations automatically.
 
+## Waking a sleeping display (unreleased)
+
+Android may suspend the dashboard connection after the screen turns off.
+Update both the Frame integration and Android app, restart Home Assistant,
+then open the paired panel once. Use HTTPS for a LAN server or loopback HTTP
+for a same-device server. Configure local display hours in the app and leave
+the tablet connected to power. A previously approved panel can reconnect
+without a new pairing code.
+
+During display hours the sleeping app can receive a direct
+`domosenso_frame_event` with `kind: screen`, `action: wake` and the paired
+`endpoint`. Keep the presence decision, manual pause and quiet hours in
+the sending automation. Reconcile periodically while occupied to cover
+brief connection gaps. Studio radar snapshots still use the dashboard
+and its entity permissions. Older clients keep their existing behavior.
+
+The paired WebSocket issues a separate in-memory wake credential valid for
+up to 24 hours. The native app uses it for a single-purpose long poll.
+It cannot read entities or call HA services. Commands are delivered only
+while listening. After a server restart, session expiry or Android process
+termination, reopen the panel to reconnect if it has not resumed automatically.
+
+To verify, let the powered screen sleep for several minutes. Trigger the
+presence automation in its active window and check that the panel wakes.
+Verify that quiet hours still prevent wake-up.
+
 ## Layouts and existing installations
 
 Use **DomoSenso Frame → Template Studio** to map sources, arrange widgets on a grid,
