@@ -223,6 +223,8 @@ async def async_unload_entry(hass,entry):
     state['grants'].challenges.clear()
     state['grants'].pending.clear()
     for unsubscribe in list(state.get('subscriptions',())):unsubscribe()
+    if cancel:=state.get('screen_wake_cancel'):cancel()
+    if wake:=state.get('screen_wake'):wake.close()
     if radar:=state.get('radar'):radar.close()
     if cancel:=state.get('radar_cancel'):cancel()
     if close:=state.get('bars_close'):close()
@@ -323,7 +325,9 @@ async def _async_setup_bridge(hass,settings,source,entry_id=None):
     for eid in endpoints:radar.refresh(eid)
     _start_listeners(hass,state,settings.get('bars',[]),later)
     _start_bars(hass,state,settings.get('bars',[]),later)
-    for command in [layout_get,layout_save,profile,begin,finish,status,data,display,dashboard,subscribe,devices,approve,revoke,remove_device,screen]:register_command(hass,command)
+    from . import screen_wake
+    screen_wake.setup(hass,state,grant,command,register_command)
+    for handler in [layout_get,layout_save,profile,begin,finish,status,data,display,dashboard,subscribe,devices,approve,revoke,remove_device,screen]:register_command(hass,handler)
     await register_static_paths(hass,[StaticPathConfig('/domosenso_frame/hifisync-panel.js',str(Path(__file__).with_name('hifisync-panel.js')),False),StaticPathConfig('/domosenso_frame/timer-panel.js',str(Path(__file__).with_name('timer-panel.js')),False),StaticPathConfig('/domosenso_frame/assistant-panel.js',str(Path(__file__).with_name('assistant-panel.js')),False),StaticPathConfig('/domosenso_frame/memory-panel.js',str(Path(__file__).with_name('memory-panel.js')),False),StaticPathConfig('/domosenso_frame/panel.js',str(Path(__file__).with_name('panel.js')),False),StaticPathConfig('/domosenso_frame/editor.js',str(Path(__file__).with_name('editor.js')),False),StaticPathConfig('/domosenso_frame/editor-model.js',str(Path(__file__).with_name('editor-model.js')),False),StaticPathConfig('/domosenso_frame/ui/0.1.0',str(Path(__file__).parent/'ui/0.1.0'),False)])
     frontend.async_register_built_in_panel(hass,'custom',sidebar_title='DomoSenso Frame',sidebar_icon='mdi:tablet-dashboard',frontend_url_path=DOMAIN,require_admin=True,
       config={'_panel_custom':{'name':'domosenso-frame-panel','module_url':'/domosenso_frame/panel.js','embed_iframe':False,'trust_external':False}})
